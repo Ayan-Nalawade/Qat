@@ -11,8 +11,13 @@ const save = () => put(file(), JSON.stringify(list, null, 2))
 const ext = () => session.defaultSession.extensions
 const load = p => ext().loadExtension(p, { allowFileAccess: true })
 
+function manifestOf(e) { // live from the loaded extension, so an extension that updated in place shows its new name and version
+  try { const m = ext().getExtension(e.id)?.manifest; if (m) return m } catch {}
+  try { return JSON.parse(fs.readFileSync(path.join(e.path, 'manifest.json'), 'utf8')) } catch { return e.manifest || {} }
+}
+
 function info(e) {
-  const m = e.manifest, page = p => p && 'chrome-extension://' + e.id + '/' + p.replace(/^\//, '')
+  const m = manifestOf(e), page = p => p && 'chrome-extension://' + e.id + '/' + p.replace(/^\//, '')
   let msgs = {}
   try { msgs = JSON.parse(fs.readFileSync(path.join(e.path, '_locales', m.default_locale, 'messages.json'), 'utf8')) } catch {}
   const t = s => (s || '').replace(/__MSG_(\w+)__/g, (x, k) => Object.entries(msgs).find(([n]) => n.toLowerCase() === k.toLowerCase())?.[1].message || '')
@@ -26,7 +31,7 @@ async function add(p) {
   try {
     const e = await load(p)
     list = list.filter(x => x.id !== e.id)
-    list.push({ id: e.id, path: p, on: true, pin: list.filter(x => x.pin).length < 4, manifest: e.manifest })
+    list.push({ id: e.id, path: p, on: true, pin: list.filter(x => x.pin).length < 4 }) // the manifest is read live from the loaded extension, a stored copy went stale after updates
     save()
     return null
   } catch (err) { return path.basename(p) + ': ' + err.message }
@@ -40,10 +45,14 @@ module.exports = {
   async toggle(id) {
     const e = list.find(x => x.id === id)
     if (!e) return
-    e.on = !e.on
-    // a broken extension is not loaded in the session, and removeExtension throws for it, so only remove what is there
-    if (e.on) await load(e.path).then(() => { e.error = '' }, err => { e.error = err.message })
-    else if (ext().getExtension(id)) ext().removeExtension(id)
+    if (e.on) {
+      e.on = false
+      // a broken extension is not loaded in the session, and removeExtension throws for it, so only remove what is there
+      if (ext().getExtension(id)) ext().removeExtension(id)
+    } else {
+      try { await load(e.path); e.on = true; e.error = '' }
+      catch (err) { e.on = false; e.error = err.message }
+    }
     save()
   },
   pin(id) { // the toolbar holds 4, the rest live behind the puzzle button

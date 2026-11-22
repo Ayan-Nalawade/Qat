@@ -211,17 +211,19 @@ function tools(b, signal, quick) {
     screenshot: async () => { let img = await wc().capturePage(); if (img.getSize().width > 1280) img = img.resize({ width: 1280 }); return { image: 'data:image/jpeg;base64,' + img.toJPEG(70).toString('base64'), text: 'Screenshot attached.' + where() } },
     click,
     type: async ({ text, ref, clear, enter }) => {
+      if (typeof text !== 'string') throw new Error('Give me the text to type')
       if (ref != null) await click({ ref }, 'Typing')
       if (clear) { press(process.platform === 'darwin' ? 'Meta+A' : 'Control+A'); press('Backspace') }
       wc().insertText(text)
       if (enter) { press('Enter'); await settle() }
       return 'Typed ' + JSON.stringify(text.slice(0, 60)) + (enter ? ' and pressed Enter.' : '.') + where()
     },
-    key: async ({ keys }) => { press(keys); await settle(); return 'Pressed ' + keys + '.' + where() },
+    key: async ({ keys }) => { if (typeof keys !== 'string' || !keys.trim()) throw new Error('Give the key or combination to press, like "Enter" or "Control+L"'); press(keys); await settle(); return 'Pressed ' + keys + '.' + where() },
     scroll: async ({ direction, amount = 1, ref }) => {
       amount = Math.min(20, Math.abs(+amount) || 1)
       const dx = { left: -1, right: 1 }[direction] || 0, dy = { up: -1, down: 1 }[direction] || 0
-      const r = await js(`(() => { const el = ${ref != null ? `document.querySelector('[data-qat="${+ref}"]')` : 'null'} || document.scrollingElement; const s = el === document.scrollingElement; el.scrollBy({ left: ${dx} * ${amount} * (s ? innerWidth : el.clientWidth) * .85, top: ${dy} * ${amount} * (s ? innerHeight : el.clientHeight) * .85, behavior: 'instant' }); return Math.round(el.scrollTop) + ' of ' + Math.round(el.scrollHeight - el.clientHeight) })()`)
+      const r = await js(`(() => { const el = ${ref != null ? `document.querySelector('[data-qat="${+ref}"]')` : 'null'}; if (${ref != null} && !el) return null; const t = el || document.scrollingElement; const s = t === document.scrollingElement; t.scrollBy({ left: ${dx} * ${amount} * (s ? innerWidth : t.clientWidth) * .85, top: ${dy} * ${amount} * (s ? innerHeight : t.clientHeight) * .85, behavior: 'instant' }); return Math.round(t.scrollTop) + ' of ' + Math.round(t.scrollHeight - t.clientHeight) })()`)
+      if (r == null) throw new Error('ref ' + ref + ' is gone, call look again')
       await wait(300)
       return 'Scrolled ' + direction + ', now at ' + r + 'px.'
     },
@@ -237,23 +239,31 @@ function tools(b, signal, quick) {
       return 'Dragged to ' + Math.round(x2) + ',' + Math.round(y2) + '.'
     },
     select: async ({ ref, option }) => {
+      if (typeof option !== 'string' || !option.trim()) throw new Error('Give the option text to choose')
       await show(await point(ref), 'Choosing')
       const r = await js(`(() => { const el = document.querySelector('[data-qat="${+ref}"]'); if (!el || el.tagName !== 'SELECT') return 'ref ${+ref} is not a select, call look again'; const o = [...el.options].find(o => o.text.trim() === ${JSON.stringify(option)} || o.value === ${JSON.stringify(option)}) || [...el.options].find(o => o.text.toLowerCase().includes(${JSON.stringify(option.toLowerCase())})); if (!o) return 'No option like that. Options: ' + [...el.options].map(o => o.text.trim()).join(' | ').slice(0, 600); el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return 'Selected ' + o.text.trim() })()`)
       await settle()
-      return r
+      return /^(ref \d+ is not a select|No option like that)/.test(r) ? 'Error: ' + r : r
     },
     navigate: async ({ url }) => {
+      if (typeof url !== 'string' || !url.trim()) throw new Error('Give a url, or back, forward or reload')
       const w = wc(), h = w.navigationHistory
-      if (url === 'back') h.goBack()
-      else if (url === 'forward') h.goForward()
-      else if (url === 'reload') w.reload()
-      else {
-        const u = /^[a-z][\w+.-]*:\/\//i.test(url) ? url : 'https://' + url
-        if (!/^https?:/i.test(u)) throw new Error('I can only open http and https pages')
-        w.loadURL(u).catch(() => {})
-      }
-      await wait(400)
-      await settle()
+      let failed = ''
+      const onFail = (e, code, desc, u, main) => { if (main) failed = desc || 'error ' + code } // a refused certificate or dead host must not read as a successful load
+      w.on('did-fail-load', onFail)
+      try {
+        if (url === 'back') h.goBack()
+        else if (url === 'forward') h.goForward()
+        else if (url === 'reload') w.reload()
+        else {
+          const u = /^[a-z][\w+.-]*:\/\//i.test(url) ? url : 'https://' + url
+          if (!/^https?:/i.test(u)) throw new Error('I can only open http and https pages')
+          await w.loadURL(u).catch(e => { failed = e.message })
+        }
+        await wait(400)
+        await settle()
+      } finally { w.off('did-fail-load', onFail) }
+      if (failed) throw new Error('The page did not load: ' + failed)
       return 'Loaded.' + where()
     },
     tabs: async ({ action, url, index }) => {
@@ -345,11 +355,14 @@ This came from the quick ask bar, not the chat panel. ${agent ? 'If it needs doi
         }
       }
       const dec = new TextDecoder()
+      let streamErr = ''
       const feed = l => {
         l = l.trim()
         if (!l.startsWith('data:') || l === 'data: [DONE]') return
-        let d
-        try { d = JSON.parse(l.slice(5)).choices?.[0]?.delta } catch { return }
+        let j
+        try { j = JSON.parse(l.slice(5)) } catch { return }
+        if (j.error) { streamErr = j.error.message || String(j.error); return } // providers send HTTP 200 then an error event
+        const d = j.choices?.[0]?.delta
         think(d?.reasoning_content || d?.reasoning || '')
         if (d?.content) split(d.content)
         for (const c of d?.tool_calls || []) {
@@ -363,6 +376,7 @@ This came from the quick ask bar, not the chat panel. ${agent ? 'If it needs doi
       for await (const chunk of r.body) { buf += dec.decode(chunk, { stream: true }); const lines = buf.split('\n'); buf = lines.pop(); lines.forEach(feed) }
       feed(buf)
       if (hold) (inThink ? think : say)(hold)
+      if (streamErr) throw new Error(streamErr)
       calls = calls.filter(Boolean)
       if (!calls.length) break
       calls.forEach((c, i) => { c.id ||= 'call_' + step + '_' + i; try { c.a = JSON.parse(c.args || '{}') } catch { c.a = null } })

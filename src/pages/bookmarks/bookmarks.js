@@ -3,18 +3,34 @@ const el = (tag, cls, txt) => Object.assign(document.createElement(tag), { class
 let all = []
 let dragSrc = null
 
+async function dropTo(folder) {
+  if (!dragSrc) return
+  folder ||= ''
+  if (dragSrc.dataset.folder === folder) return
+  await qat.bm.move(dragSrc.dataset.url, folder)
+  dragSrc = null
+  await draw()
+}
+
 async function draw() {
   all = await qat.bm.list()
-  const folders = [...new Set(all.map(b => b.folder).filter(Boolean))].sort()
-  const q = $('#q').value.trim().toLowerCase(), groups = new Map(folders.filter(f => !q || f.toLowerCase().includes(q)).map(f => [f, []])), list = $('#list')
+  // folder order follows the drag order of the bookmarks inside them, not the alphabet: folders come out in the order
+  // their first bookmark sits in the list, so dragging a folder's contents around moves the folder too
+  const folders = [...new Set(all.map(b => b.folder).filter(Boolean))]
+    .sort((a, b) => all.findIndex(x => x.folder === a) - all.findIndex(x => x.folder === b))
+  const q = $('#q').value.trim().toLowerCase(), list = $('#list')
+  const groups = new Map(folders.filter(f => !q || f.toLowerCase().includes(q)).map(f => [f, []]))
+  // loose bookmarks are the common case and belong at the top, not after every folder
+  groups.set('', [])
   for (const b of all) if (b.url !== '__FOLDER__' && (!q || (b.title + ' ' + b.url).toLowerCase().includes(q))) (groups.get(b.folder) || groups.set(b.folder, []).get(b.folder)).push(b)
+  for (const [f, items] of groups) if (!items.length) groups.delete(f) // a folder with nothing left in it is just an empty heading
   list.innerHTML = ''
-  if (!groups.size) return list.append(Object.assign(el('div', 'box'), { innerHTML: '<div class="empty">' + (all.length ? 'Nothing matches' : 'No bookmarks yet. Press Ctrl+D or the star in the address bar to add one.') + '</div>' }))
+  if (!groups.size) return list.append(Object.assign(el('div', 'box'), { innerHTML: '<div class="empty">' + (all.some(b => b.url !== '__FOLDER__') ? 'Nothing matches' : 'No bookmarks yet. Press Ctrl+D or the star in the address bar to add one.') + '</div>' }))
   for (const [f, items] of groups) {
     const box = el('div', 'box')
     if (f) {
       const hd = el('div', 'hd', f)
-      hd.title = 'Ctrl+click to open all'
+      hd.title = 'Ctrl+click to open all, drag a bookmark here to file it'
       hd.style.cursor = 'pointer'
       hd.onclick = e => {
         if (e.ctrlKey || e.metaKey) {
@@ -23,6 +39,17 @@ async function draw() {
           }
         }
       }
+      hd.addEventListener('dragover', e => { if (dragSrc) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; hd.classList.add('over') } })
+      hd.addEventListener('dragleave', () => hd.classList.remove('over'))
+      hd.addEventListener('drop', e => { e.preventDefault(); hd.classList.remove('over'); dropTo(f) })
+      const del = el('button', 'pill danger', 'Delete folder')
+      del.onclick = async e => {
+        e.stopPropagation()
+        if (!confirm(`Delete the folder "${f}"? Its ${items.length} bookmarks move back to the top level.`)) return
+        await qat.bm.removeFolder(f)
+        draw()
+      }
+      hd.append(del)
       box.append(hd)
     }
     for (const b of items) {
@@ -65,10 +92,12 @@ async function draw() {
         if (dragSrc && dragSrc !== row) {
           const url = dragSrc.dataset.url
           const newFolder = row.dataset.folder
-          if (dragSrc.dataset.folder !== newFolder) {
-            await qat.bm.move(url, newFolder)
-            draw()
-          }
+          // dragover already moved the node in the dom; hand the position to the model so the next draw agrees
+          const after = getDragAfterElement(list, e.clientY)
+          const before = after ? after.dataset.url : null
+          await qat.bm.reorder(url, before, newFolder)
+          dragSrc = null
+          draw()
         }
       })
       box.append(row)

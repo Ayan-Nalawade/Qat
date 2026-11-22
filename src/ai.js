@@ -59,7 +59,7 @@ function setup(ipcMain, ui, browser) {
 
   handle('ai:save', (e, { provider, id, base, model, key }) => {
     const s = read(), old = s.providers?.[id] || {}, d = PROVIDERS[id]
-    s.provider = provider
+    if (provider) s.provider = provider // an edit to one card must not clear which provider is active
     s.providers ||= {}
     s.providers[id] = { base: base.trim().replace(/\/+$/, '') || d.base, model: model.trim() || d.model, ...(key === null ? {} : key ? lock(key) : { key: old.key, enc: old.enc }) }
     put(file(), JSON.stringify(s, null, 2))
@@ -108,8 +108,22 @@ async function ask(messages, on = () => {}) {
       buf += dec.decode(chunk, { stream: true })
       const lines = buf.split(/\r?\n/)
       buf = lines.pop()
-      for (const l of lines) if (l.startsWith('data: {')) { const d = JSON.parse(l.slice(6)).choices?.[0]?.delta || {}, think = d.reasoning_content || d.reasoning; think && on({ think }); d.content && on({ text: d.content }); out += d.content || '' }
-      if (/\{[\s\S]*\}/.test(out)) { try { JSON.parse(out.match(/\{[\s\S]*\}/)[0]); break } catch {} }
+      let done = false
+      for (const l of lines) { // some gateways send "data:{", most send "data: {" — accept both, and a stray malformed line must not kill the whole answer
+        if (!l.startsWith('data:')) continue
+        const j = l.slice(5).trim()
+        if (!j.startsWith('{')) continue
+        let d
+        try { d = JSON.parse(j).choices?.[0]?.delta } catch { continue }
+        if (!d) continue
+        const think = d.reasoning_content || d.reasoning
+        think && on({ think }); d.content && on({ text: d.content }); out += d.content || ''
+        // hang up as soon as the reply is one complete json object (the scam check), checked per line so a trailing
+        // chunk can't get appended after it. prose that merely mentions json keeps streaming.
+        const t = out.trim()
+        if (t.startsWith('{') && t.endsWith('}')) { try { JSON.parse(t); done = true; break } catch {} }
+      }
+      if (done) break
     }
     return out
   } finally { clearTimeout(t); ac.abort() }

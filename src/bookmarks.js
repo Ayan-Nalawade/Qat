@@ -10,8 +10,17 @@ const save = () => put(file(), JSON.stringify(list))
 const strip = u => u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')
 
 module.exports = {
-  all: () => list,
+  all: () => [...list], // copy, so a caller sorting it can't reorder the real thing
   has: u => list.some(b => b.url === u),
+  reorder(url, before, folder) { // the bookmarks page dragged a row: splice it in where it was dropped, keeping every other row where it was
+    const i = list.findIndex(b => b.url === url)
+    if (i < 0) return
+    const [b] = list.splice(i, 1)
+    if (folder !== undefined) b.folder = folder
+    const j = before ? list.findIndex(x => x.url === before) : -1
+    list.splice(j < 0 ? list.length : j, 0, b)
+    save()
+  },
   toggle(url, title, icon, folder = '') {
     const i = list.findIndex(b => b.url === url)
     if (i < 0) {
@@ -32,7 +41,7 @@ module.exports = {
   },
   match(q) {
     const words = q.trim().toLowerCase().split(/\s+/)
-    return list.filter(b => { const hay = (strip(b.url) + ' ' + b.title).toLowerCase(); return words.every(w => hay.includes(w)) })
+    return list.filter(b => b.url !== '__FOLDER__' && words.every(w => (strip(b.url) + ' ' + b.title).toLowerCase().includes(w))) // folder rows are not places to go
       .sort((a, b) => strip(b.url).toLowerCase().startsWith(words[0]) - strip(a.url).toLowerCase().startsWith(words[0])).slice(0, 3)
   },
   createFolder(name) {
@@ -42,5 +51,10 @@ module.exports = {
     list.push({ url: '__FOLDER__', title: name, folder: name, icon: '' })
     save()
     return 1
+  },
+  removeFolder(name) { // the folder row goes, its bookmarks stay and drop back to the top level
+    list = list.filter(b => !(b.url === '__FOLDER__' && b.folder === name))
+    list.forEach(b => { if (b.folder === name) b.folder = '' })
+    save()
   },
 }

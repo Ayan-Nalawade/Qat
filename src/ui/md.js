@@ -1,4 +1,6 @@
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+// bold and italic, one level deep. module scope because link text needs it too, not just paragraph text
+const em = t => t.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*([^*\s][^*]*?)\*/g, '<i>$1</i>')
 
 // [text](url) where the url may hold balanced parens (wikipedia's Foo_(bar)); a regex can't count nesting, so scan
 function links(s, inl) {
@@ -17,7 +19,7 @@ function links(s, inl) {
     }
     const u = bad || j >= s.length ? '' : s.slice(b + 2, j)
     if (!/^https?:\/\/[^\s]+$/.test(u)) { out += s.slice(i, a + 1); i = a + 1; continue }
-    out += s.slice(i, a) + inl('<a href="#" data-u="' + u + '">' + s.slice(a + 1, b) + '</a>')
+    out += s.slice(i, a) + inl('<a href="#" data-u="' + u + '">' + em(s.slice(a + 1, b)) + '</a>') // em, or [**bold**](url) shows literal asterisks
     i = j + 1
   }
   return out
@@ -28,7 +30,7 @@ function md(src) {
   const keep = h => '\0' + (stash.push(h) - 1) + '\0', inl = h => '\x01' + (stash.push(h) - 1) + '\x01'
   let s = esc(src).replace(/```[^\n`]*\n?([\s\S]*?)(```|$)/g, (m, c) => keep('<div class="code"><button class="copy">Copy</button><pre><code>' + c.replace(/\n$/, '') + '</code></pre></div>'))
   s = links(s.replace(/`([^`\n]+)`/g, (m, c) => inl('<code>' + c + '</code>')), inl) // links stashed before bold and italic so a * in a url stays put
-  const inline = t => t.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*([^*\s][^*]*?)\*/g, '<i>$1</i>')
+  const inline = em // same transform, applied to paragraph and list text
   let out = '', list = '', para = []
   const flush = () => { if (para.length) out += '<p>' + inline(para.join('<br>')) + '</p>'; para = [] }
   const close = () => { if (list) out += '</' + list + '>'; list = '' }

@@ -23,7 +23,7 @@ function tabEl(t) {
 const tabEls = new Map()
 let lastState = ''
 function render() {
-  const cur = state.tabs.find(t => t.id === state.activeId)
+  const cur = state.tabs.find(t => t.id === state.activeId) || state.tabs[0] || { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, shield: false, blocked: 0, zoom: 100 } // a frame can land right after the last tab closed
   // tabs only get rebuilt when they change, this fires a lot while pages load and a full rebuild restarted spinners and refetched favicons
   let moved = false
   state.tabs.forEach((t, i) => {

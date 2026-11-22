@@ -22,7 +22,11 @@ main { flex: 1; min-width: 0; max-width: 680px; padding: 22px 40px 80px; }
 main > h2 { margin: 6px 0 18px; font-size: 18px; font-weight: 600; }
 
 .box + .box, .bar + .box, .note + .box, #list > .box + .box { margin-top: 26px; }
-.hd { padding-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--dim); }
+.hd { display: flex; align-items: center; gap: 10px; padding-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--dim); }
+.hd.over { color: var(--fg); }
+.hd.over::after { content: ''; flex: 1; height: 2px; border-radius: 1px; background: var(--accent, var(--fg)); opacity: .55; } /* dragging onto a folder header: show where it lands */
+.hd .pill { margin-left: auto; height: 22px; padding: 0 8px; font-weight: 400; opacity: 0; transition: opacity .12s; }
+.hd:hover .pill, .hd .pill:focus-visible { opacity: 1; } /* the delete button only shows on hover, so a folder row stays quiet */
 .item { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 9px 0; border-top: 1px solid var(--hr); line-height: 18px; }
 .item > svg { width: 16px; height: 16px; color: var(--dim); }
 .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
