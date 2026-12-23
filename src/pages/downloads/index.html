@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' qat:; img-src 'self' qat: data:; style-src 'self' qat: 'unsafe-inline'">
+<title>Downloads</title>
+<link rel="icon" href="qat://settings/shared/icon.png">
+<link rel="stylesheet" href="qat://settings/shared/style.css">
+<link rel="stylesheet" href="qat://settings/settings.css">
+<style>
+.dl-meta { display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: 12px; color: var(--fg2); }
+.dl-bar { flex: 1; max-width: 220px; height: 6px; border-radius: 99px; background: var(--bg2, rgba(128,128,128,.2)); overflow: hidden; }
+.dl-bar > i { display: block; height: 100%; background: var(--acc, #4c8bf5); border-radius: 99px; transition: width .15s; }
+.dl-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<nav>
+  <div class="brand"><img src="qat://settings/shared/icon.png" alt=""><span>Qat</span></div>
+  <a href="qat://settings">Settings</a>
+  <a href="qat://history">History<kbd>Ctrl+H</kbd></a>
+  <a href="qat://downloads" class="on">Downloads</a>
+  <a href="qat://passwords">Passwords</a>
+  <a href="qat://clear-data">Clear data</a>
+  <a href="qat://bookmarks">Bookmarks</a>
+  <a href="qat://extensions">Extensions</a>
+</nav>
+<main>
+  <h2>Downloads</h2>
+  <div class="bar">
+    <span style="flex:1"></span>
+    <button type="button" class="pill danger" id="clear">Clear finished</button>
+  </div>
+  <div id="list"></div>
+</main>
+<script src="downloads.js"></script>
+</body>
+</html>

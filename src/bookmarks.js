@@ -27,6 +27,26 @@ module.exports = {
     else list.splice(i, 1)
     save()
   },
+  save(url, title, icon, folder = '') {
+    const b = list.find(x => x.url === url)
+    if (b) { b.title = title || url; b.folder = folder; b.icon = icon }
+    else list.push({ url, title: title || url, folder, icon })
+    save()
+  },
+  folders() {
+    const out = [], seen = new Set()
+    for (const b of list) if (b.folder && !seen.has(b.folder) && seen.add(b.folder)) out.push(b.folder)
+    return out
+  },
+  reorderFolder(name, beforeUrl, beforeFolder) {
+    const inF = b => b.folder === name || b.folder?.startsWith(name + '/')
+    const moved = list.filter(inF)
+    if (!moved.length) return
+    list = list.filter(b => !inF(b))
+    const j = list.findIndex(b => (beforeUrl && b.url === beforeUrl) || (beforeFolder && b.folder === beforeFolder))
+    list.splice(j < 0 ? list.length : j, 0, ...moved)
+    save()
+  },
   icon(url, f) { const b = list.find(x => x.url === url); if (!b || b.icon === f) return false; b.icon = f; save(); return true },
   remove(url, folder) { list = list.filter(b => b.url !== url || (folder !== undefined && b.folder !== folder)); save() },
   move(url, folder) { const b = list.find(x => x.url === url); if (b) { b.folder = folder; save() } },

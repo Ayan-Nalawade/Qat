@@ -58,6 +58,17 @@ deep.onchange = async () => {
 const scam = $('#scam')
 qat.scam.get().then(v => scam.checked = v)
 scam.onchange = async () => { scam.checked = await qat.scam.set(scam.checked) }
+
+const cfgToggles = [['#anti-fp', 'antiFingerprint'], ['#cookie-banners', 'blockCookieBanners'], ['#vtabs', 'verticalTabs']]
+qat.settings.get().then(s => {
+  for (const [sel, key] of cfgToggles) {
+    const el = $(sel)
+    el.checked = !!s[key]
+    el.onchange = () => qat.settings.set({ [key]: el.checked })
+  }
+})
+document.querySelectorAll('[data-open]').forEach(b => { b.onclick = () => qat.newTab(b.dataset.open) })
+
 $('#reset-btn').onclick = () => confirm('Reset Qat? Everything you saved in Qat gets deleted and it restarts.') && qat.reset()
 
 const upd = $('#updater'), updNote = $('#updater-note')
@@ -67,9 +78,11 @@ upd.onclick = async () => {
   const r = await qat.updater.check()
   if (r.error) { updNote.textContent = r.error; upd.disabled = false; return }
   if (!r.available) { updNote.textContent = 'You are on the latest version.'; upd.disabled = false; return }
-  updNote.textContent = 'Update available. Downloading...'
-  const d = await qat.updater.download()
-  if (d.error) { updNote.textContent = d.error; upd.disabled = false; return }
+  if (!r.downloaded) {
+    updNote.textContent = 'Update available. Downloading...'
+    const d = await qat.updater.download()
+    if (d.error) { updNote.textContent = d.error; upd.disabled = false; return }
+  }
   updNote.textContent = 'Downloaded. Installing...'
   qat.updater.install()
 }

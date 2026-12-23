@@ -23,15 +23,17 @@ function tabEl(t) {
 const tabEls = new Map()
 let lastState = ''
 function render() {
-  const cur = state.tabs.find(t => t.id === state.activeId) || state.tabs[0] || { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, shield: false, blocked: 0, zoom: 100 } // a frame can land right after the last tab closed
+  document.body.classList.toggle('vtabs', !!state.verticalTabs)
+  const visTabs = state.activeWorkspace ? state.tabs.filter(t => !t.workspace || t.workspace === state.activeWorkspace) : state.tabs
+  const cur = visTabs.find(t => t.id === state.activeId) || state.tabs.find(t => t.id === state.activeId) || state.tabs[0] || { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, shield: false, blocked: 0, zoom: 100 }
   let moved = false
-  state.tabs.forEach((t, i) => { // rebuild tabs only on change; full rebuilds restart spinners and refetch favicons
+  visTabs.forEach((t, i) => { // rebuild tabs only on change; full rebuilds restart spinners and refetch favicons
     const sig = [t.title, t.loading, t.favicon, t.sleeping, t.ai, t.incog, t.id === state.activeId].join('\n')
     let el = tabEls.get(t.id)
     if (el?.sig !== sig) { const n = tabEl(t); el?.replaceWith(n); el = n; el.sig = sig; tabEls.set(t.id, el); moved = true }
     if (tabsEl.children[i] !== el) { tabsEl.insertBefore(el, tabsEl.children[i] || null); moved = true }
   })
-  for (const [id, el] of tabEls) if (!state.tabs.some(t => t.id === id)) { el.remove(); tabEls.delete(id); moved = true }
+  for (const [id, el] of tabEls) if (!visTabs.some(t => t.id === id)) { el.remove(); tabEls.delete(id); moved = true }
   $('#back').disabled = !cur.canGoBack
   $('#forward').disabled = !cur.canGoForward
   $('#reload').classList.toggle('loading', cur.loading)
@@ -97,7 +99,7 @@ function show(list) {
 // the bar view grows while a popup is open so it can hang over the page
 const fit = () => qat.barHeight(Math.max(BH, ...[...document.querySelectorAll('.pop:not([hidden])')].map(p => Math.ceil(p.getBoundingClientRect().bottom) + 16)))
 
-const menu = $('#menu'), mbtn = $('#menu-btn'), extmenu = $('#extmenu'), fold = $('#bmfold'), sitepop = $('#sitepop'), pops = [menu, extmenu, fold, sitepop]
+const menu = $('#menu'), mbtn = $('#menu-btn'), extmenu = $('#extmenu'), fold = $('#bmfold'), sitepop = $('#sitepop'), starpop = $('#starpop'), wspop = $('#wspop'), transpop = $('#transpop'), dlpop = $('#dlpop'), permpop = $('#permpop'), pwpop = $('#pwpop'), pops = [menu, extmenu, fold, sitepop, starpop, wspop, transpop, dlpop, permpop, pwpop]
 const mk = (tag, cls, txt) => Object.assign(document.createElement(tag), { className: cls || '', textContent: txt || '' })
 let popBtn = null
 
@@ -143,6 +145,7 @@ function showFolder(items, btn) {
     r.append(ico(b), mk('span', 't', b.title))
     r.title = b.url
     r.onmousedown = e => { e.preventDefault(); if (e.button < 2) { open(b.url, e); openPop(null) } }
+    r.oncontextmenu = e => { e.preventDefault(); qat.bm.ctx({ url: b.url, folder: b.folder }) }
     fold.append(r)
   }
   openPop(fold, btn, true)
@@ -153,8 +156,49 @@ function bmBtn(b) {
   el.append(ico(b), mk('span', '', b.items ? b.name : b.title))
   el._b = b
   el.title = b.items ? b.name : b.title + '\n' + b.url
-  if (b.items) el.onclick = () => showFolder(b.items, el)
-  else el.onmouseup = e => e.button < 2 && open(b.url, e)
+  el.onmousedown = e => e.button === 1 && (e.preventDefault(), open(b.url || '', e))
+  el.oncontextmenu = e => { e.preventDefault(); qat.bm.ctx(b.items ? { name: b.name, folder: b.folder } : { url: b.url, folder: b.folder }) }
+  el.onpointerdown = e => {
+    if (e.button !== 0) return
+    const startX = e.clientX, startY = e.clientY
+    let dragging = false, target = null, after = false
+    const move = ev => {
+      if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 6) {
+        dragging = true
+        el.classList.add('dragging')
+        if (!fold.hidden) openPop(null)
+      }
+      if (!dragging) return
+      const hit = document.elementsFromPoint(ev.clientX, ev.clientY).find(x => x.classList?.contains('bm') && x !== el && x._b) || null
+      if (target && target !== hit) target.classList.remove('over')
+      target = hit
+      if (target) {
+        target.classList.add('over')
+        const r = target.getBoundingClientRect()
+        after = r ? ev.clientX > r.left + r.width / 2 : false
+      }
+    }
+    const up = ev => {
+      removeEventListener('pointermove', move)
+      removeEventListener('pointerup', up)
+      el.classList.remove('dragging')
+      if (target) target.classList.remove('over')
+      if (dragging && target?._b) {
+        const tb = target._b
+        if (b.items) qat.bm.reorderFolder(b.folder, tb.url || null, tb.folder || null)
+        else if (tb.items) qat.bm.move(b.url, tb.folder)
+        else {
+          const next = after ? target.nextElementSibling?._b : tb
+          qat.bm.reorder(b.url, next?.url || next?.items?.[0]?.url || null, tb.folder)
+        }
+      } else if (!dragging) {
+        if (b.items) showFolder(b.items, el)
+        else open(b.url, ev)
+      }
+    }
+    addEventListener('pointermove', move)
+    addEventListener('pointerup', up)
+  }
   return el
 }
 
@@ -268,6 +312,17 @@ function paintSite() {
     n.ontoggle = fit
     sitepop.append(n)
   }
+  if (d.perms && Object.keys(d.perms).length) {
+    sitepop.append(mk('hr'))
+    for (const [k, v] of Object.entries(d.perms)) {
+      const r = mk('div', 'srow')
+      const sel = mk('select', 'pop-sel')
+      for (const opt of ['ask', 'allow', 'block']) sel.append(new Option(opt, opt, false, v === opt))
+      sel.onchange = () => qat.perm.set(d.host, k, sel.value)
+      r.append(mk('span', '', k), sel)
+      sitepop.append(r)
+    }
+  }
   if (/^https?:/.test(cur.url) && cur.sec !== 'local') {
     sitepop.append(mk('hr'))
     const off = d.url && (!d.scam || !d.ai)
@@ -325,9 +380,55 @@ omni.addEventListener('keydown', e => {
 })
 omni.addEventListener('focus', () => omni.select())
 omni.addEventListener('blur', () => { seq++; clearTimeout(gt); show([]); state.activeId && render() })
-addEventListener('mousedown', e => { if (e.target === document.body || e.target === document.documentElement) omni.blur(); if (popBtn && !e.target.closest('.pop, #menu-btn, #ext-more, .bmf, #site')) openPop(null) })
+addEventListener('mousedown', e => { if (e.target === document.body || e.target === document.documentElement) omni.blur(); if (popBtn && !e.target.closest('.pop, #menu-btn, #ext-more, .bmf, #site, #star, #ws-btn, #trans-btn, #dl-btn')) openPop(null) })
+async function openStar() {
+  if (!starpop.hidden && popBtn === $('#star')) return openPop(null)
+  const d = await qat.bm.state()
+  if (!d) return
+  if (!d.starred) await qat.bm.save({ url: d.url, title: d.title, icon: d.icon, folder: '' })
+  starpop.innerHTML = ''
+  const titleIn = Object.assign(mk('input'), { value: d.title || '', placeholder: 'Bookmark name' })
+  const sel = mk('select')
+  const extraFolders = [...new Set((d.folders || []).filter(f => f !== 'Other bookmarks' && f !== 'Bookmarks bar'))]
+  const opts = [['Bookmarks bar', ''], ['Other bookmarks', 'Other bookmarks'], ...extraFolders.map(f => [f, f]), ['+ New folder...', '__NEW__']]
+  for (const [label, val] of opts) sel.append(new Option(label, val, false, val === (d.folder || '')))
+  const newRow = mk('div', 'sp-new')
+  newRow.hidden = true
+  const newIn = Object.assign(mk('input'), { placeholder: 'Folder name' })
+  const addBtn = mk('button', 'sp-btn', 'Add')
+  newRow.append(newIn, addBtn)
+  sel.onchange = () => { newRow.hidden = sel.value !== '__NEW__'; if (!newRow.hidden) newIn.focus() }
+  const addFolder = async () => {
+    const name = newIn.value.trim()
+    if (!name) return
+    await qat.bm.createFolder(name)
+    sel.insertBefore(new Option(name, name, true, true), sel.lastChild)
+    sel.value = name
+    newRow.hidden = true
+    newIn.value = ''
+  }
+  addBtn.onclick = addFolder
+  newIn.onkeydown = e => e.key === 'Enter' && (e.preventDefault(), addFolder())
+  const act = mk('div', 'sp-act')
+  const remBtn = mk('button', 'sp-btn', 'Remove')
+  remBtn.onclick = async () => { await qat.bm.remove(d.url); openPop(null) }
+  const doneBtn = mk('button', 'sp-btn pri', 'Done')
+  const saveDone = async () => {
+    const folder = sel.value === '__NEW__' ? (d.folder || '') : sel.value
+    await qat.bm.save({ url: d.url, title: titleIn.value.trim() || d.title, icon: d.icon, folder })
+    openPop(null)
+  }
+  doneBtn.onclick = saveDone
+  titleIn.onkeydown = e => e.key === 'Enter' && (e.preventDefault(), saveDone())
+  act.append(remBtn, doneBtn)
+  starpop.append(mk('label', '', 'Name'), titleIn, mk('label', '', 'Folder'), sel, newRow, act)
+  openPop(starpop, $('#star'))
+  titleIn.focus()
+  titleIn.select()
+}
+qat.on('star:open', openStar)
 $('#shield').onclick = qat.shield
-$('#star').onclick = qat.star
+$('#star').onclick = openStar
 $('#back').onclick = qat.back
 $('#forward').onclick = qat.forward
 $('#reload').onclick = qat.reload
@@ -337,6 +438,127 @@ $('#ai-toggle').onclick = qat.toggleSide
 $('#w-min').onclick = qat.minimize
 $('#w-max').onclick = qat.maximize
 $('#w-close').onclick = qat.close
+
+$('#split-btn').onclick = () => qat.split.toggle()
+
+async function openWs() {
+  if (!wspop.hidden) return openPop(null)
+  const list = state.workspaces || [{ id: 'default', name: 'Default' }]
+  const active = state.activeWorkspace || 'default'
+  wspop.innerHTML = ''
+  wspop.append(mk('div', 'pop-hd', 'Workspaces'))
+  for (const w of list) {
+    const row = mk('div', 'ws-item' + (w.id === active ? ' on' : ''))
+    const name = mk('span', '', w.name)
+    row.onclick = () => { qat.ws.switch(w.id); openPop(null) }
+    row.append(name)
+    if (w.id !== 'default') {
+      const del = mk('button', 'pop-btn', '×')
+      del.onclick = async e => { e.stopPropagation(); await qat.ws.delete(w.id); wspop.hidden = true; openWs() }
+      row.append(del)
+    }
+    wspop.append(row)
+  }
+  const addRow = mk('div', 'pop-row')
+  const inp = Object.assign(mk('input', 'pop-in'), { placeholder: 'New workspace' })
+  const addBtn = mk('button', 'pop-btn pri', 'Add')
+  addBtn.onclick = async () => {
+    const name = inp.value.trim()
+    if (!name) return
+    await qat.ws.create(name)
+    wspop.hidden = true
+    openWs()
+  }
+  addRow.append(inp, addBtn)
+  wspop.append(addRow)
+  openPop(wspop, $('#ws-btn'))
+}
+$('#ws-btn').onclick = openWs
+
+function openTrans() {
+  if (!transpop.hidden) return openPop(null)
+  transpop.innerHTML = ''
+  const sel = mk('select', 'pop-sel')
+  for (const [code, label] of [['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['ja', 'Japanese'], ['zh', 'Chinese'], ['ko', 'Korean'], ['pt', 'Portuguese'], ['ru', 'Russian'], ['ar', 'Arabic']]) {
+    sel.append(new Option(label, code))
+  }
+  const act = mk('div', 'pop-row')
+  const goBtn = mk('button', 'pop-btn pri', 'Translate')
+  goBtn.onclick = () => { qat.translate.page(sel.value); openPop(null) }
+  const rstBtn = mk('button', 'pop-btn', 'Restore')
+  rstBtn.onclick = () => { qat.translate.restore(); openPop(null) }
+  act.append(goBtn, rstBtn)
+  transpop.append(mk('div', 'pop-hd', 'Translate page'), sel, act)
+  openPop(transpop, $('#trans-btn'))
+}
+$('#trans-btn').onclick = openTrans
+qat.on('translate:open', () => { transpop.hidden = true; openTrans() })
+
+let dlList = []
+function paintDl() {
+  dlpop.innerHTML = ''
+  dlpop.append(mk('div', 'pop-hd', 'Downloads'))
+  if (!dlList.length) dlpop.append(mk('div', 'pop-sub', 'No recent downloads'))
+  for (const d of dlList.slice(0, 8)) {
+    const row = mk('div', 'dl-item'), meta = mk('div', 'dl-meta')
+    const pct = d.totalBytes > 0 ? Math.round((d.receivedBytes / d.totalBytes) * 100) + '%' : ''
+    meta.append(mk('span', '', d.filename), mk('small', '', d.state + (pct ? ' · ' + pct : '')))
+    row.append(meta)
+    if (d.state === 'progressing' || d.state === 'paused') {
+      const paused = d.state === 'paused'
+      const p = mk('button', 'pop-btn', paused ? 'Resume' : 'Pause')
+      p.onclick = () => paused ? qat.dl.resume(d.id) : qat.dl.pause(d.id)
+      const c = mk('button', 'pop-btn', 'Cancel')
+      c.onclick = () => qat.dl.cancel(d.id)
+      row.append(p, c)
+    } else if (d.state === 'completed') {
+      const o = mk('button', 'pop-btn', 'Open')
+      o.onclick = () => { qat.dl.open(d.id); openPop(null) }
+      const s = mk('button', 'pop-btn', 'Show')
+      s.onclick = () => { qat.dl.show(d.id); openPop(null) }
+      row.append(o, s)
+    }
+    dlpop.append(row)
+  }
+  const all = mk('button', 'pop-btn', 'All downloads')
+  all.onclick = () => { qat.menu('downloads'); openPop(null) }
+  dlpop.append(all)
+}
+qat.on('downloads:list', list => {
+  dlList = list || []
+  $('#dl-btn').classList.toggle('active', dlList.some(d => d.state === 'progressing'))
+  if (!dlpop.hidden) { paintDl(); fit() }
+})
+$('#dl-btn').onclick = () => { if (!dlpop.hidden) return openPop(null); paintDl(); openPop(dlpop, $('#dl-btn')) }
+
+qat.on('perm:ask', d => {
+  permpop.innerHTML = ''
+  const rem = Object.assign(mk('input'), { type: 'checkbox', checked: true })
+  const chk = mk('label', 'pop-chk')
+  chk.append(rem, 'Remember this decision')
+  const act = mk('div', 'pop-row')
+  const allow = mk('button', 'pop-btn pri', 'Allow')
+  allow.onclick = () => { qat.perm.reply(d.id, true, rem.checked); openPop(null) }
+  const block = mk('button', 'pop-btn', 'Block')
+  block.onclick = () => { qat.perm.reply(d.id, false, rem.checked); openPop(null) }
+  act.append(allow, block)
+  permpop.append(mk('div', 'pop-hd', d.origin || 'Site permission'), mk('div', 'pop-sub', 'Wants to use ' + d.permission), chk, act)
+  openPop(permpop, $('#site'), true)
+})
+
+qat.on('pw:save-prompt', d => {
+  pwpop.innerHTML = ''
+  const act = mk('div', 'pop-row')
+  const save = mk('button', 'pop-btn pri', 'Save')
+  save.onclick = () => { qat.pw.save(d); openPop(null) }
+  const notNow = mk('button', 'pop-btn', 'Not now')
+  notNow.onclick = () => openPop(null)
+  const close = mk('button', 'pop-btn', 'Close')
+  close.onclick = () => openPop(null)
+  act.append(save, notNow, close)
+  pwpop.append(mk('div', 'pop-hd', 'Save password?'), mk('div', 'pop-sub', (d.username || '') + ' · ' + (d.origin || '')), act)
+  openPop(pwpop, $('#site'), true)
+})
 
 const solid = matchMedia('(prefers-reduced-transparency: reduce)').matches
 document.body.classList.toggle('solid', solid)

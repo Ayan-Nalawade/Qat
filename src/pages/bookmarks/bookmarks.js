@@ -1,7 +1,7 @@
 const $ = s => document.querySelector(s), note = $('#note')
 const el = (tag, cls, txt) => Object.assign(document.createElement(tag), { className: cls || '', textContent: txt || '' })
 let all = []
-let dragSrc = null
+let dragSrc = null, dragFolder = null
 
 async function dropTo(folder) {
   if (!dragSrc) return
@@ -25,10 +25,22 @@ async function draw() {
   if (!groups.size) return list.append(Object.assign(el('div', 'box'), { innerHTML: '<div class="empty">' + (all.some(b => b.url !== '__FOLDER__') ? 'Nothing matches' : 'No bookmarks yet. Press Ctrl+D or the star in the address bar to add one.') + '</div>' }))
   for (const [f, items] of groups) {
     const box = el('div', 'box')
+    box.addEventListener('dragover', e => { if (dragFolder && dragFolder !== f) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; box.classList.add('over') } })
+    box.addEventListener('dragleave', () => box.classList.remove('over'))
+    box.addEventListener('drop', async e => {
+      if (!dragFolder || dragFolder === f) return
+      e.preventDefault(); box.classList.remove('over')
+      const src = dragFolder; dragFolder = null
+      await qat.bm.reorderFolder(src, null, f || null)
+      draw()
+    })
     if (f) {
       const hd = el('div', 'hd', f)
+      hd.draggable = true
       hd.title = 'Ctrl+click to open all, drag a bookmark here to file it'
       hd.style.cursor = 'pointer'
+      hd.addEventListener('dragstart', e => { dragFolder = f; hd.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move' })
+      hd.addEventListener('dragend', () => { dragFolder = null; hd.classList.remove('dragging') })
       hd.onclick = e => {
         if (e.ctrlKey || e.metaKey) {
           if (confirm(`Open all ${items.length} bookmarks in "${f}"?`)) {
@@ -67,6 +79,7 @@ async function draw() {
       }
       const x = el('button', 'pill', 'Remove')
       x.onclick = async () => { await qat.bm.remove(b.url, b.folder); draw() }
+      row.oncontextmenu = async e => { e.preventDefault(); await qat.bm.remove(b.url, b.folder); draw() }
       row.append(dragHandle, a, folderSel, x)
       row.addEventListener('dragstart', e => {
         dragSrc = row

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https: http:; style-src 'self' 'unsafe-inline'">
+<title>Vertical Tabs</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { background: var(--surface); display: flex; flex-direction: column; height: 100%; border-right: 1px solid var(--border); }
+  .v-hd { display: flex; align-items: center; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); flex: none; }
+  .ws-pill { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; background: var(--glass); border: 1px solid var(--border); font-weight: 600; font-size: 12px; }
+  .ws-pill:hover { background: var(--hover); }
+  .ws-pill span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+  .icon-btn { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; color: var(--dim); flex: none; }
+  .icon-btn:hover { background: var(--hover); color: var(--text); }
+  .icon-btn svg { width: 15px; height: 15px; }
+  .ws-menu { position: relative; }
+  .ws-pop { position: absolute; top: 42px; left: 8px; right: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 6px; z-index: 20; box-shadow: 0 8px 24px rgba(0,0,0,.28); display: flex; flex-direction: column; gap: 2px; }
+  .ws-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 7px; font-size: 12px; }
+  .ws-row:hover { background: var(--hover); }
+  .ws-row.on { color: var(--accent); font-weight: 600; }
+  .ws-row .ws-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+  .ws-del { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; color: var(--dim); opacity: 0; }
+  .ws-row:hover .ws-del { opacity: 1; }
+  .ws-del:hover { background: var(--hover); color: #ff6b6b; }
+  .ws-add { display: flex; gap: 4px; margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--border); }
+  .ws-add input { flex: 1; height: 28px; padding: 0 8px; border-radius: 7px; background: var(--glass); border: 1px solid var(--border); color: var(--text); font: inherit; font-size: 12px; outline: 0; min-width: 0; }
+  .ws-add button { height: 28px; padding: 0 10px; border-radius: 7px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 600; }
+  .v-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+  .v-tab { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 8px; border-radius: 8px; font-size: 12px; color: var(--dim); position: relative; }
+  .v-tab:hover { background: var(--hover); color: var(--text); }
+  .v-tab.on { background: var(--glass-hi); color: var(--text); font-weight: 500; }
+  .v-tab.sleep { opacity: .55; }
+  .v-fav { width: 16px; height: 16px; border-radius: 3px; flex: none; object-fit: contain; }
+  .v-ttl { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+  .v-ind { display: flex; align-items: center; gap: 3px; flex: none; color: var(--dim); }
+  .v-ind svg { width: 12px; height: 12px; }
+  .v-x { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; color: var(--dim); opacity: 0; flex: none; }
+  .v-tab:hover .v-x, .v-tab.on .v-x { opacity: 1; }
+  .v-x:hover { background: var(--hover); color: var(--text); }
+  .v-x svg { width: 12px; height: 12px; }
+  .v-ft { padding: 6px; border-top: 1px solid var(--border); flex: none; }
+  .v-new { width: 100%; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; color: var(--dim); background: var(--glass); border: 1px solid var(--border); }
+  .v-new:hover { background: var(--hover); color: var(--text); }
+  .v-new svg { width: 14px; height: 14px; }
+  body.collapsed .ws-pill span, body.collapsed .v-ttl, body.collapsed .v-ind, body.collapsed .v-x, body.collapsed .v-new span { display: none; }
+  body.collapsed .ws-pill { justify-content: center; padding: 0; }
+  body.collapsed .v-tab { justify-content: center; padding: 0; }
+</style>
+</head>
+<body>
+  <div class="v-hd">
+    <button type="button" class="ws-pill" id="ws-btn" title="Switch workspace">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      <span id="ws-label">Default</span>
+    </button>
+    <button type="button" class="icon-btn" id="col-btn" title="Collapse sidebar">
+      <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+  </div>
+  <div class="ws-pop" id="ws-pop" hidden>
+    <div id="ws-items"></div>
+    <form class="ws-add" id="ws-form">
+      <input id="ws-in" placeholder="New workspace..." autocomplete="off">
+      <button type="submit">Add</button>
+    </form>
+  </div>
+  <div class="v-list" id="v-list"></div>
+  <div class="v-ft">
+    <button type="button" class="v-new" id="new-tab" title="New tab">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      <span>New tab</span>
+    </button>
+  </div>
+  <script src="vtabs.js"></script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' qat:; img-src 'self' qat: data:; style-src 'self' qat: 'unsafe-inline'">
+<title>Clear browsing data</title>
+<link rel="icon" href="qat://settings/shared/icon.png">
+<link rel="stylesheet" href="qat://settings/shared/style.css">
+<link rel="stylesheet" href="qat://settings/settings.css">
+</head>
+<body>
+<nav>
+  <div class="brand"><img src="qat://settings/shared/icon.png" alt=""><span>Qat</span></div>
+  <a href="qat://settings">Settings</a>
+  <a href="qat://history">History<kbd>Ctrl+H</kbd></a>
+  <a href="qat://downloads">Downloads</a>
+  <a href="qat://passwords">Passwords</a>
+  <a href="qat://clear-data" class="on">Clear data</a>
+  <a href="qat://bookmarks">Bookmarks</a>
+  <a href="qat://extensions">Extensions</a>
+</nav>
+<main>
+  <h2>Clear browsing data</h2>
+  <div class="box">
+    <div class="hd">Time range</div>
+    <label class="item">
+      <span class="txt"><b>Delete data from</b></span>
+      <select id="range" class="ctl">
+        <option value="1h">Last hour</option>
+        <option value="24h">Last 24 hours</option>
+        <option value="7d">Last 7 days</option>
+        <option value="all" selected>All time</option>
+      </select>
+    </label>
+  </div>
+  <div class="box">
+    <div class="hd">Data types</div>
+    <label class="item"><span class="txt"><b>Browsing history</b></span><input class="sw" type="checkbox" value="history" checked></label>
+    <label class="item"><span class="txt"><b>Cookies and site data</b></span><input class="sw" type="checkbox" value="cookies" checked></label>
+    <label class="item"><span class="txt"><b>Cached images and files</b></span><input class="sw" type="checkbox" value="cache" checked></label>
+    <label class="item"><span class="txt"><b>Download history</b></span><input class="sw" type="checkbox" value="downloads"></label>
+    <label class="item"><span class="txt"><b>Saved passwords</b></span><input class="sw" type="checkbox" value="passwords"></label>
+    <label class="item"><span class="txt"><b>Site permissions</b></span><input class="sw" type="checkbox" value="permissions"></label>
+  </div>
+  <div class="bar">
+    <button type="button" class="pill danger" id="clear">Clear data</button>
+    <small class="note" id="status"></small>
+  </div>
+</main>
+<script src="clear-data.js"></script>
+</body>
+</html>

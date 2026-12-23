@@ -9,4 +9,30 @@ if (location.protocol === 'qat:') contextBridge.exposeInMainWorld('qat', {
   hist: { list: call('hist:list'), remove: call('hist:remove'), clear: call('hist:clear') },
   bm: { list: call('bm:list'), remove: call('bm:remove'), import: call('bm:import'), createFolder: call('bm:create-folder'), move: call('bm:move'), reorder: call('bm:reorder'), removeFolder: call('bm:remove-folder') },
   ext: { list: call('ext:list'), toggle: call('ext:toggle'), remove: call('ext:remove'), import: call('ext:import'), load: call('ext:load'), open: call('ext:open') },
+  dl: { list: call('dl:list'), pause: call('dl:pause'), resume: call('dl:resume'), cancel: call('dl:cancel'), open: call('dl:open'), show: call('dl:show'), clear: call('dl:clear') },
+  pw: { list: call('pw:list'), save: call('pw:save'), remove: call('pw:remove'), generate: call('pw:generate'), export: call('pw:export'), clear: call('pw:clear') },
+  data: { clear: call('data:clear') },
+  perm: { forHost: call('perm:for-host'), set: call('perm:set') },
+  ws: { switch: send('ws:switch'), create: call('ws:create'), delete: call('ws:delete'), moveTab: send('tab:workspace') },
 })
+if (/^https?:$/.test(location.protocol)) {
+  const fill = async form => {
+    const pw = form.querySelector('input[type="password"]')
+    if (!pw || pw.dataset.qatFilled) return
+    const list = await ipcRenderer.invoke('pw:for-origin').catch(() => [])
+    if (!list?.length) return
+    const user = form.querySelector('input[type="email"],input[type="text"],input[name*="user" i],input[name*="email" i]')
+    if (user && !user.value) user.value = list[0].username || ''
+    if (!pw.value) pw.value = list[0].password || ''
+    pw.dataset.qatFilled = '1'
+  }
+  window.addEventListener('DOMContentLoaded', () => {
+    document.addEventListener('focusin', e => { const f = e.target?.form; if (f?.querySelector('input[type="password"]')) fill(f) }, true)
+    document.addEventListener('submit', e => {
+      const f = e.target, pw = f?.querySelector?.('input[type="password"]')
+      if (!pw?.value) return
+      const user = f.querySelector('input[type="email"],input[type="text"],input[name*="user" i],input[name*="email" i]')
+      ipcRenderer.send('pw:submitted', { origin: location.origin, username: user?.value || '', password: pw.value })
+    }, true)
+  })
+}
