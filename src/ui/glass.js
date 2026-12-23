@@ -1,4 +1,3 @@
-// same liquid glass as the toolbar: the panel is a muted, blurred copy of the page beside it and every .lg is a glass slab on top
 ;(() => {
 const MAX = 48, cv = document.createElement('canvas'), veil = document.body.dataset.veil // set = the page shows through around the slabs, for the quick ask
 cv.id = 'gl'
@@ -22,7 +21,7 @@ float sdf(vec2 p, vec4 r, float rad) { vec2 b = r.zw * .5; rad = min(rad, min(b.
 float shape(vec2 p, vec4 r, float rad) { if (rad >= 0.) return sdf(p, r, rad); float t = -rad; return max(sdf(p, r, 0.), -sdf(p, vec4(r.xy + t, r.zw - 2. * t), 22.)); }
 vec3 bg(vec2 p, float lod) { return textureLod(u_tex, clamp(p / u_res, 0., 1.), lod).bgr; }
 float lum(vec3 c) { return dot(c, vec3(.299, .587, .114)); }
-// the ring's hue: the page's own colour pushed richer, or a cool glass blue where the page has no colour to give (white, grey, black)
+// ring hue: richer page colour, or cool blue on neutral pages
 vec3 tint(vec2 p) { vec3 c = bg(p, 6.); float ch = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)); vec3 s = clamp(mix(vec3(lum(c)), c, 2.4) * 1.5 + .12, 0., 1.); return mix(vec3(.42, .66, 1.), s, smoothstep(.05, .18, ch)); }
 void main() {
   vec2 p = vec2(gl_FragCoord.x, u_res.y * u_dpr - gl_FragCoord.y) / u_dpr;

@@ -24,9 +24,8 @@ const tabEls = new Map()
 let lastState = ''
 function render() {
   const cur = state.tabs.find(t => t.id === state.activeId) || state.tabs[0] || { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, shield: false, blocked: 0, zoom: 100 } // a frame can land right after the last tab closed
-  // tabs only get rebuilt when they change, this fires a lot while pages load and a full rebuild restarted spinners and refetched favicons
   let moved = false
-  state.tabs.forEach((t, i) => {
+  state.tabs.forEach((t, i) => { // rebuild tabs only on change; full rebuilds restart spinners and refetch favicons
     const sig = [t.title, t.loading, t.favicon, t.sleeping, t.ai, t.incog, t.id === state.activeId].join('\n')
     let el = tabEls.get(t.id)
     if (el?.sig !== sig) { const n = tabEl(t); el?.replaceWith(n); el = n; el.sig = sig; tabEls.set(t.id, el); moved = true }
@@ -67,17 +66,9 @@ qat.on('mem', mb => { $('#mem-val').textContent = mb + ' MB' })
 qat.on('side', open => $('#ai-toggle').classList.toggle('on', open))
 qat.on('focus-omnibox', () => { omni.focus(); omni.select() })
 qat.on('maximized', m => { $('#w-max').title = m ? 'Restore' : 'Maximize' })
-qat.on('updater:available', info => {
-  console.log('[updater] Update available:', info.version)
-  // Could show a notification badge or toast here
-})
-qat.on('updater:progress', p => {
-  console.log('[updater] Download progress:', Math.round(p.percent) + '%')
-})
-qat.on('updater:downloaded', info => {
-  console.log('[updater] Update downloaded:', info.version)
-  // Could show a "restart to update" notification
-})
+qat.on('updater:available', info => console.log('[updater] Update available:', info.version))
+qat.on('updater:progress', p => console.log('[updater] Download progress:', Math.round(p.percent) + '%'))
+qat.on('updater:downloaded', info => console.log('[updater] Update downloaded:', info.version))
 
 const drop = $('#drop'), looksUrl = s => /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^localhost(:\d+)?([/?#]|$)/i.test(s) || (!/\s/.test(s) && s.includes('.'))
 const ICON = { url: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 2.5 15.3 0 18M12 3c-2.5 2.7-2.5 15.3 0 18"/></svg>', star: '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg>', search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>' }
@@ -226,7 +217,6 @@ qat.on('exts', l => {
 })
 $('#ext-more').onclick = () => { if (extmenu.hidden) fillExt(); openPop(extmenu, $('#ext-more')) }
 
-// site info popup, laid out like the main menu
 const ic = d => '<svg viewBox="0 0 24 24">' + d + '</svg>'
 const LOCK = ic('<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>'), OPEN = ic('<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 7.6-1.7"/>'), INFO = ic('<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>')
 const CERT = ic('<rect x="3.5" y="4.5" width="17" height="12" rx="2"/><path d="M7.5 8.5h9M7.5 11.5h4"/><circle cx="16" cy="14" r="2.4"/>'), WARN = ic('<path d="M12 4 3 19.5h18z"/><path d="M12 10v4.5M12 17h.01"/>'), BARS = ic('<path d="M6 19v-6M12 19V6M18 19v-9"/>'), RELOAD = ic('<path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5"/>'), GEAR = ic('<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>')
@@ -286,7 +276,7 @@ function paintSite() {
   fit()
 }
 
-setInterval(() => !sitepop.hidden && state.tabs.find(t => t.id === state.activeId)?.risk?.level === 'checking' && paintSite(), 1000) // the seconds counter
+setInterval(() => !sitepop.hidden && state.tabs.find(t => t.id === state.activeId)?.risk?.level === 'checking' && paintSite(), 1000)
 $('#site').onclick = async () => {
   if (!sitepop.hidden) { siteSeq++; return openPop(null) }
   const my = ++siteSeq, cur = state.tabs.find(t => t.id === state.activeId)

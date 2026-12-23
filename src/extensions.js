@@ -5,7 +5,7 @@ const put = require('./put')
 
 const dir = () => path.join(app.getPath('userData'), 'extensions')
 const file = () => path.join(app.getPath('userData'), 'extensions.json')
-let list = [] // { id, path, on }
+let list = []
 try { list = JSON.parse(fs.readFileSync(file(), 'utf8')) } catch {}
 const save = () => put(file(), JSON.stringify(list, null, 2))
 const ext = () => session.defaultSession.extensions
@@ -38,7 +38,7 @@ async function add(p) {
 }
 
 module.exports = {
-  // MV2/MV3 support in electron is partial, an extension that fails to load just shows its error instead of blocking startup
+  // partial MV2/MV3 support: show load errors instead of blocking startup
   start: () => Promise.all(list.filter(e => e.on).map(e => load(e.path).then(() => { e.error = '' }, err => { e.error = err.message }))),
   list: () => list.map(info),
   add,

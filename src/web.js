@@ -1,5 +1,4 @@
 const { WebContentsView, session } = require('electron')
-// a page nobody sees, so the assistant can search and read without touching the user's tabs
 let view, idle, hooked
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 

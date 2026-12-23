@@ -12,7 +12,7 @@ const strip = u => u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')
 module.exports = {
   all: () => [...list], // copy, so a caller sorting it can't reorder the real thing
   has: u => list.some(b => b.url === u),
-  reorder(url, before, folder) { // the bookmarks page dragged a row: splice it in where it was dropped, keeping every other row where it was
+  reorder(url, before, folder) { // splice dragged row into drop position
     const i = list.findIndex(b => b.url === url)
     if (i < 0) return
     const [b] = list.splice(i, 1)
@@ -23,11 +23,8 @@ module.exports = {
   },
   toggle(url, title, icon, folder = '') {
     const i = list.findIndex(b => b.url === url)
-    if (i < 0) {
-      list.push({ url, title: title || url, folder, icon })
-    } else {
-      list.splice(i, 1)
-    }
+    if (i < 0) list.push({ url, title: title || url, folder, icon })
+    else list.splice(i, 1)
     save()
   },
   icon(url, f) { const b = list.find(x => x.url === url); if (!b || b.icon === f) return false; b.icon = f; save(); return true },
@@ -38,6 +35,12 @@ module.exports = {
     list.push(...fresh)
     save()
     return fresh.length
+  },
+  replace(items) {
+    const seen = new Set()
+    list = items.filter(b => b && /^https?:/.test(b.url || '') && !seen.has(b.url) && seen.add(b.url)).map(b => ({ url: b.url, title: b.title || b.url, folder: b.folder || '', icon: b.icon || '' }))
+    save()
+    return list.length
   },
   match(q) {
     const words = q.trim().toLowerCase().split(/\s+/)

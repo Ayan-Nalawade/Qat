@@ -5,7 +5,6 @@ let dragSrc = null
 
 async function dropTo(folder) {
   if (!dragSrc) return
-  folder ||= ''
   if (dragSrc.dataset.folder === folder) return
   await qat.bm.move(dragSrc.dataset.url, folder)
   dragSrc = null
@@ -14,13 +13,11 @@ async function dropTo(folder) {
 
 async function draw() {
   all = await qat.bm.list()
-  // folder order follows the drag order of the bookmarks inside them, not the alphabet: folders come out in the order
-  // their first bookmark sits in the list, so dragging a folder's contents around moves the folder too
-  const folders = [...new Set(all.map(b => b.folder).filter(Boolean))]
-    .sort((a, b) => all.findIndex(x => x.folder === a) - all.findIndex(x => x.folder === b))
+  // folder order follows first bookmark's drag position, not alphabet
+  const folders = [...new Set(all.map(b => b.folder).filter(Boolean))].sort((a, b) => all.findIndex(x => x.folder === a) - all.findIndex(x => x.folder === b))
   const q = $('#q').value.trim().toLowerCase(), list = $('#list')
   const groups = new Map(folders.filter(f => !q || f.toLowerCase().includes(q)).map(f => [f, []]))
-  // loose bookmarks are the common case and belong at the top, not after every folder
+  // loose bookmarks belong at the top, before folders
   groups.set('', [])
   for (const b of all) if (b.url !== '__FOLDER__' && (!q || (b.title + ' ' + b.url).toLowerCase().includes(q))) (groups.get(b.folder) || groups.set(b.folder, []).get(b.folder)).push(b)
   for (const [f, items] of groups) if (!items.length) groups.delete(f) // a folder with nothing left in it is just an empty heading
@@ -92,8 +89,7 @@ async function draw() {
         if (dragSrc && dragSrc !== row) {
           const url = dragSrc.dataset.url
           const newFolder = row.dataset.folder
-          // dragover already moved the node in the dom; hand the position to the model so the next draw agrees
-          const after = getDragAfterElement(list, e.clientY)
+          const after = getDragAfterElement(list, e.clientY) // dragover moved the node in DOM; sync model
           const before = after ? after.dataset.url : null
           await qat.bm.reorder(url, before, newFolder)
           dragSrc = null
@@ -124,7 +120,6 @@ $('#imp').onclick = async () => {
 $('#q').oninput = draw
 draw()
 
-// Context menu for creating folders
 let ctxMenu = null
 document.addEventListener('contextmenu', e => {
   if (e.target.closest('#list') || e.target.closest('.box') || e.target.closest('.hd')) {

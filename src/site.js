@@ -1,4 +1,3 @@
-// the icon left of the address: connection + certificate details, and an ai scam check per site
 const { app, shell } = require('electron')
 const tls = require('tls')
 const fs = require('fs')
@@ -9,22 +8,22 @@ const put = require('./put')
 
 const file = () => path.join(app.getPath('userData'), 'safety.json')
 const DAY = 864e5, raw = new Map() // host -> leaf cert der, for the windows viewer
-let seen = new Map(), saveT // host, or page on big sites -> { level, reason, at }
+let seen = new Map(), saveT
 try { seen = new Map(JSON.parse(fs.readFileSync(file(), 'utf8'))) } catch {}
-const pending = new Map(), failed = new Map() // same keys, last error is retried after a minute
+const pending = new Map(), failed = new Map()
 const save = () => { clearTimeout(saveT); saveT = setTimeout(() => put(file(), JSON.stringify([...seen].slice(-2000))), 2000) }
 
-// big sites still get checked, the model just gets told the domain itself is real. their user content hosts are where phishing pages live
+// big sites are trusted; their user-content subdomains still get checked
 const KNOWN = new Set('google.com youtube.com wikipedia.org reddit.com github.com microsoft.com live.com office.com apple.com icloud.com amazon.com netflix.com x.com twitter.com instagram.com facebook.com whatsapp.com linkedin.com stackoverflow.com bing.com duckduckgo.com openai.com chatgpt.com anthropic.com claude.ai spotify.com twitch.tv discord.com paypal.com yahoo.com'.split(' '))
 const UGC = /^(sites|docs|forms|drive|script|storage|firebasestorage|gist|raw)\./
 const local = h => /^(localhost|127\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|\[::1\]|.*\.(localhost|test|local)$)/.test(h)
 const known = h => KNOWN.has(getDomain(h, { allowPrivateDomains: true }) || h) && !UGC.test(h)
 
 const hostOf = u => { try { return new URL(u).hostname } catch { return '' } }
-// big sites are just trusted, the only thing on them worth asking about is a youtube video, each one gets its own verdict
+// only youtube videos get per-url verdicts on big sites
 const video = u => { const x = new URL(u); return /(^|\.)youtube\.com$/.test(x.hostname) && /^\/(watch|shorts\/|live\/)/.test(x.pathname) }
 const keyOf = u => video(u) ? hostOf(u) + new URL(u).pathname + new URL(u).search : hostOf(u)
-for (const k of seen.keys()) if (known(k.split('/')[0]) && !video('https://' + k)) seen.delete(k) // verdicts on big sites from before this
+for (const k of seen.keys()) if (known(k.split('/')[0]) && !video('https://' + k)) seen.delete(k)
 const forget = u => { const k = keyOf(u); seen.delete(k); failed.delete(k); save() }
 const sec = (url, certErr) => certErr ? 'bad' : /^https:/.test(url) ? 'ok' : /^http:/.test(url) ? (local(hostOf(url)) ? 'local' : 'http') : /^qat:/.test(url) ? 'qat' : 'other'
 
@@ -103,14 +102,13 @@ const SYS = `You check web pages for a browser and decide if they are scams. Eve
 Decide fast: don't think it through at length, a quick judgement is what's wanted. Reply with only JSON: {"level":"safe"|"suspicious"|"dangerous","reason":"one short plain sentence for a normal person"}.
 "dangerous" is for clear phishing (a login, payment or account page copying a brand on a domain that isn't that brand's), fake shops, fake tech support, crypto or prize giveaways, fake software downloads, or pages pushing urgent payments. "suspicious" is for real red flags without proof. Most pages, including small personal sites, blogs, shops and forums, are "safe". When wellKnown is true it's a youtube video: the site is real, flag it only if the video itself is a scam (fake downloads, giveaways, crypto doubling, links in its description), never because of recommendations, ads or comments around it.`
 
-// runs once the page's text is in, at most once per site (or youtube video) every few days
 async function scan(wc, url, ask, done) {
   const h = hostOf(url), k = keyOf(url)
   if (risk(url) || pending.has(k)) return
   const p = { stage: 'Reading the page and its certificate', at: Date.now(), model: ask.model() }
   let tick = 0
   const tail = t => { t = t.replace(/\s+/g, ' ').trim(); return t.length > 150 ? '...' + t.slice(-150).replace(/^\S*\s/, '') : t }
-  const step = (k, v) => { if (k === 'stage' && p.stage !== v) p.peek = ''; p[k] = v; if (k !== 'peek' || Date.now() - tick > 300) { tick = Date.now(); done() } } // the popup shows what it's up to
+  const step = (k, v) => { if (k === 'stage' && p.stage !== v) p.peek = ''; p[k] = v; if (k !== 'peek' || Date.now() - tick > 300) { tick = Date.now(); done() } }
   p.job = (async () => {
     const [page, tlsInfo] = await Promise.all([wc.mainFrame.executeJavaScript(`({ title: document.title, desc: document.querySelector('meta[name=description]')?.content || '', text: (document.body?.innerText || '').replace(/\\s+/g, ' ').slice(0, 1500), password: !!document.querySelector('input[type=password]'), card: !!document.querySelector('input[autocomplete^=cc-], input[name*=card i], input[name*=cvv i]'), forms: [...document.forms].map(f => { try { return new URL(f.action).hostname } catch { return '' } }).filter(x => x && x !== location.hostname).slice(0, 5), links: [...new Set([...document.links].map(a => a.hostname))].length })`),
       /^https:/.test(url) ? handshake(h, +new URL(url).port || 443).catch(() => null) : null])
@@ -120,7 +118,7 @@ async function scan(wc, url, ask, done) {
     let thought = '', said = ''
     const out = await ask([{ role: 'system', content: SYS }, { role: 'user', content: '<page>' + JSON.stringify(facts) + '</page>' }], d => {
       if (d.think) { thought += d.think; p.stage === 'Thinking' || step('stage', 'Thinking'); step('peek', tail(thought)) }
-      if (d.text && /<think>(?![\s\S]*<\/think>)/.test(said += d.text)) { p.stage === 'Thinking' || step('stage', 'Thinking'); step('peek', tail(said.split('<think>').pop())) } // some models think inline
+      if (d.text && /<think>(?![\s\S]*<\/think>)/.test(said += d.text)) { p.stage === 'Thinking' || step('stage', 'Thinking'); step('peek', tail(said.split('<think>').pop())) }
       else if (d.text) { const w = said.match(/"reason"\s*:\s*"([^"]*)/)?.[1]; p.stage === 'Writing its verdict' || step('stage', 'Writing its verdict'); w && step('peek', w) }
     })
     const r = JSON.parse(out.match(/\{[\s\S]*\}/)[0])
@@ -130,4 +128,9 @@ async function scan(wc, url, ask, done) {
   pending.set(k, p)
   done()
 }
-module.exports = { info, view, risk, scan, sec, forget, deleteCookies, flush: () => { clearTimeout(saveT) } }
+module.exports = {
+  info, view, risk, scan, sec, forget, deleteCookies,
+  verdicts: () => [...seen].map(([key, verdict]) => ({ key, ...verdict })).sort((a, b) => b.at - a.at),
+  knownHosts: () => new Set(KNOWN),
+  flush: () => { clearTimeout(saveT); put(file(), JSON.stringify([...seen].slice(-2000))) },
+}

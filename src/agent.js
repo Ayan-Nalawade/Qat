@@ -1,9 +1,7 @@
-// browser agent: the model sees the active tab through look/read/screenshot and drives it with real input events
 const wait = ms => new Promise(r => setTimeout(r, ms))
 const web = require('./web')
 const fn = ([name, description, properties, required = []]) => ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } })
 
-// these run in a hidden page, the user's tabs never move
 const WEB = [
   ['search', "Search the web in the background, the user's tabs stay as they are. Returns a quick answer when there is one, then titles, urls and snippets.", { query: { type: 'string' } }, ['query']],
   ['fetch', "Read a web page in the background without opening it in the user's tab. Returns its text, use offset to page through long ones.", { url: { type: 'string' }, offset: { type: 'integer', description: 'character offset, default 0' } }, ['url']],
@@ -47,7 +45,6 @@ const LOOK = `(() => {
   return 'url: ' + location.href + '\\ntitle: ' + document.title + '\\nviewport: ' + W + 'x' + H + ', scrolled ' + Math.round(scrollY) + ' of ' + Math.max(0, Math.round(document.documentElement.scrollHeight - H)) + 'px\\n\\nelements:\\n' + (out.join('\\n') || '(none visible)') + '\\n\\ntext (' + text.length + ' chars, use read for all of it):\\n' + text.slice(0, 2500)
 })()`
 
-// glass frame round the page with a sheen running along it, a glass bead for the cursor and a pill saying what it's doing
 const OVERLAY = `(() => {
   if (window.__qatO?.host.isConnected) return
   const host = document.createElement('div'), root = host.attachShadow({ mode: 'closed' })
@@ -124,8 +121,7 @@ const OVERLAY = `(() => {
       box.classList.remove('on')
       if (look) { scan.classList.remove('go'); void scan.offsetWidth; scan.classList.add('go') }
     },
-    // curved glide like a hand on a mouse, returns how long it takes so the real click lands when the cursor does
-    move(tx, ty, r, verb, tap, say) {
+    move(tx, ty, r, verb, tap, say) { // curved glide, returns duration so click lands with cursor
       if (say) this.say(say)
       p.style.pointerEvents = 'none'
       clearTimeout(pt)
@@ -152,11 +148,10 @@ const halt = m => Object.assign(new Error(m), { halt: true })
 
 function tools(b, signal, quick) {
   const OV = quick ? OVERLAY + ';window.__qatO?.host.setAttribute("data-q", "")' : OVERLAY // quick ask draws its own frame and bar, the page only gets the cursor
-  // stays on the tab it started in, a tab switch by the user stops the run instead of clicking around in the wrong page
   let cur = b.wc()
   const wc = () => {
     if (!cur || cur.isDestroyed()) throw halt('The tab I was working in got closed, so I stopped.')
-    if (cur !== b.wc()) throw halt('You switched tabs, so I stopped. Ask again from the tab you want me to use.')
+    if (cur !== b.wc()) throw halt('You switched tabs, so I stopped. Ask again from the tab you want me to use.') // stop if user switches tabs
     return cur
   }
   const wait = ms => new Promise((ok, no) => { // stop has to land mid wait, not up to 10s later
@@ -179,7 +174,6 @@ function tools(b, signal, quick) {
     if (!p) throw new Error('ref ' + ref + ' is gone, call look again')
     return p
   }
-  // glides the cursor over and boxes the target, the pill stops taking clicks meanwhile so the agent can't stop itself by accident
   const show = async ([x, y, rx, ry, rw, rh, name], verb, tap) => {
     const r = rx == null ? null : [rx, ry, rw, rh].map(Number), say = name && verb !== 'Typing' ? (ING[verb] || verb) + ' "' + name + '"' : ''
     const ms = await js(OV + `;window.__qatO.move(${+x || 0}, ${+y || 0}, ${JSON.stringify(r)}, ${JSON.stringify(verb)}, ${!!tap}, ${JSON.stringify(say)})`).catch(() => 0)
@@ -308,7 +302,6 @@ Safety rules:
 
 const flat = (c, note) => c.filter(x => x.type === 'text').map(x => x.text).concat(note).join('\n')
 
-// keeps the context small: only the newest image and the last two page snapshots stay in full
 function prune(msgs) {
   let imgs = 0, looks = 0, texts = 0
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -326,7 +319,7 @@ This came from the quick ask bar, not the chat panel. ${agent ? 'If it needs doi
   let useTools = true, images = true, step, stopped, bad = 0
   const MAX = 200 // a runaway agent is worse than a short answer: this is a fuse, not a step budget
   try {
-    for (step = 0; !stopped; step++) { // runs until the model stops calling tools, the user hits Stop, or it errors
+    for (step = 0; !stopped; step++) {
       prune(msgs)
       const body = { model, stream: true, messages: msgs.map(({ name, ...m }) => m), ...(useTools && { tools: agent ? [...WEB, ...TOOLS] : WEB }) }
       const r = await fetch(base + '/chat/completions', { method: 'POST', headers, signal, body: JSON.stringify(body) })
@@ -403,7 +396,6 @@ This came from the quick ask bar, not the chat panel. ${agent ? 'If it needs doi
       }
       for (const p of pics) msgs.push({ role: 'user', content: [{ type: 'text', text: 'Screenshot of the current tab:' }, { type: 'image_url', image_url: { url: p } }] })
       if (signal.aborted) break
-      // fuse: no cap on useful work, but stop if every tool keeps failing or it runs absurdly long
       if (bad >= 6) { out('ai:note', { text: 'I stopped because the last 6 tool calls all failed. Tell me what to do differently.' }); break }
       if (step >= MAX) { out('ai:note', { text: 'I stopped after a very long run, in case it was looping. Say continue to keep going.' }); break }
     }

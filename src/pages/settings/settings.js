@@ -42,7 +42,7 @@ qat.ai.settings().then(s => {
   const sel = $('#active')
   sel.innerHTML = Object.entries(cfg.providers).map(([id, p]) => '<option value="' + id + '">' + p.name + '</option>').join('')
   sel.value = cfg.provider
-  sel.onchange = async () => { cfg = await qat.ai.pick({ provider: sel.value, model: cfg.providers[sel.value]?.model || '' }) }
+  sel.onchange = async () => { cfg = await qat.ai.pick({ provider: sel.value, model: cfg.providers[sel.value].model || '' }) }
   $('#cards').append(...Object.keys(cfg.providers).map(card))
   if (location.hash === '#ai') $('#active').closest('.box').scrollIntoView({ block: 'start' }) // the assistant's gear links here as qat://settings#ai
 })

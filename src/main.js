@@ -1,15 +1,22 @@
-const { app, components, BaseWindow, WebContentsView, ipcMain, protocol, net, screen, dialog, session, Menu, clipboard } = require('electron')
+const { app, components, BaseWindow, WebContentsView, ipcMain, protocol, net, screen, dialog, session, Menu, clipboard, safeStorage, webContents } = require('electron')
 const { ElectronChromeExtensions } = require('electron-chrome-extensions')
 const path = require('path')
 const fs = require('fs')
 const os = require('os')
 const { pathToFileURL } = require('url')
 const put = require('./put'), block = require('./block'), site = require('./site'), { ask, ready } = require('./ai'), hist = require('./history'), bm = require('./bookmarks'), ext = require('./extensions'), chrome = require('./chrome'), web = require('./web')
+const { toUrl, forceHttps } = require('./navigation')
+const prefs = require('./browser-settings')
+const { tabSnapshot, sessionData, ClosedTabs, closeRight, closeOthers, orderPinned, matchTabs, memoryByProcess } = require('./tab-state')
+const SessionStore = require('./session-store')
+const bookmarkIO = require('./bookmark-io')
+const { GistSync } = require('./gist')
+const { extractArticle, readerHtml } = require('./reader')
+const { thirdParty, filterCookieHeaders, filterSetCookie } = require('./cookie-policy')
 const toBar = (ch, ...a) => bar && bar.webContents && bar.webContents.send(ch, ...a)
 protocol.registerSchemesAsPrivileged([{ scheme: 'qat', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 
-// the auto-updater and its logger are optional: a missing module must never stop the browser from booting
-let autoUpdater = null, log
+let autoUpdater = null, log // optional: missing module must not block boot
 try {
   log = require('electron-log')
   log.transports.file.level = 'info'
@@ -20,65 +27,82 @@ try {
 } catch (e) { console.error('[updater] unavailable: ' + e.message) }
 
 if (autoUpdater) {
-autoUpdater.on('checking-for-update', () => console.log('[updater] Checking for update...'))
-autoUpdater.on('update-available', info => {
-  console.log('[updater] Update available:', info.version)
-  toBar('updater:available', { version: info.version, releaseNotes: info.releaseNotes, releaseDate: info.releaseDate })
-})
-autoUpdater.on('update-not-available', info => console.log('[updater] Up to date:', info.version))
-autoUpdater.on('error', err => console.error('[updater] Error:', err))
-autoUpdater.on('download-progress', p => toBar('updater:progress', { percent: p.percent, transferred: p.transferred, total: p.total }))
-autoUpdater.on('update-downloaded', info => {
-  console.log('[updater] Update downloaded:', info.version)
-  toBar('updater:downloaded', { version: info.version, releaseNotes: info.releaseNotes })
-})
+  autoUpdater.on('checking-for-update', () => console.log('[updater] Checking for update...'))
+  autoUpdater.on('update-available', info => { console.log('[updater] Update available:', info.version); toBar('updater:available', { version: info.version, releaseNotes: info.releaseNotes, releaseDate: info.releaseDate }) })
+  autoUpdater.on('update-not-available', info => console.log('[updater] Up to date:', info.version))
+  autoUpdater.on('error', err => console.error('[updater] Error:', err))
+  autoUpdater.on('download-progress', p => toBar('updater:progress', { percent: p.percent, transferred: p.transferred, total: p.total }))
+  autoUpdater.on('update-downloaded', info => { console.log('[updater] Update downloaded:', info.version); toBar('updater:downloaded', { version: info.version, releaseNotes: info.releaseNotes }) })
 }
 app.commandLine.appendSwitch('process-per-site')
 app.commandLine.appendSwitch('renderer-process-limit', '6')
 app.commandLine.appendSwitch('disable-features', 'SpareRendererForSitePerProcess,BackForwardCache') // site isolation stays on, captchas like cloudflare's fail when their frame shares the page's process
-app.commandLine.appendSwitch('enable-features', 'NetworkServiceInProcess2') // network runs inside the main process, one less process
-app.commandLine.appendSwitch('js-flags', '--optimize-for-size') // smaller v8 heaps in every page, ~7% less ram across tabs
+app.commandLine.appendSwitch('enable-features', 'NetworkServiceInProcess2')
+app.commandLine.appendSwitch('js-flags', '--optimize-for-size')
 app.commandLine.appendSwitch('log-level', '3')
-// sign in pages get this, the rest get it cleaned
 const NATIVE = app.userAgentFallback
 app.userAgentFallback = NATIVE.replace(/ (Electron|qat)\/\S+/gi, '') // some video sites stall ~25s before playing for browsers they don't recognise
 app.setAppUserModelId('qat.browser') // own taskbar group, otherwise windows shows electron.exe's icon
 process.removeAllListeners('warning')
 process.on('warning', w => /Failed to load URL/.test(w.message) || w.name === 'ExtensionLoadWarning' || console.warn(w.name + ': ' + w.message))
 
-const SLEEP_MS = 3 * 60 * 1000
-const HOME = 'https://www.google.com'
 const INCOG = 'qat-incognito' // no "persist:" prefix, so the whole session lives in memory and dies with the app
 const incogSession = () => session.fromPartition(INCOG)
-const INCOG_ARG = '--incognito' // what the taskbar jump list passes back in on a cold start
+const INCOG_ARG = '--incognito'
 let wantIncog = process.argv.includes(INCOG_ARG)
-// A second launch (taskbar jump list, or opening the exe twice) must hand its args to the window we already
-// have instead of starting a rival copy with its own windows and its own non-persistent incognito session.
-const solo = app.requestSingleInstanceLock()
+const solo = app.requestSingleInstanceLock() // hand second launch args to existing window instead of rival copy
 if (!solo) app.quit()
 const tabs = new Map()
-const SIDE = 376, BUDGET = Math.max(768, os.totalmem() / 2 ** 20 / 16)
-let STRIP = 88, crx, timers = [], countTimer, purgeTimers = new Set() // STRIP grows by a row when the bookmarks bar is on
+const closedTabs = new ClosedTabs()
+const detachedWindows = new Set()
+const sources = new Map()
+const previews = new Map()
+let sessionStore, processMemory = new Map(), persistTimer, sourceId = 1
+const SIDE = 376
+let STRIP = 88, crx, timers = [], countTimer, purgeTimers = new Set()
 let win, bar, side, quickBusy = false, quiet = false, barH = STRIP, activeId = null, nextId = 1, sidebarOpen = false, pw = 0, hot = 0, busy = false
 
 const live = v => v && !v.webContents.isDestroyed()
 const send = (ch, ...a) => live(side) && side.webContents.send(ch, ...a)
-const ui = () => { const v = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false } }); v.webContents.on('will-navigate', e => e.preventDefault()); v.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); return v } // these get window.qat, so they never leave their own page
+const ui = () => { const v = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false } }); v.webContents.on('will-navigate', e => e.preventDefault()); v.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); return v }
 const keys = wc => wc.on('before-input-event', (e, input) => { if (shortcut(input)) e.preventDefault() })
-const sendTabs = () => !win?.isDestroyed() && (send('ai:tab', { title: active()?.title, url: active()?.url, favicon: active()?.favicon, incog: !!active()?.incog }), toBar('tabs', { activeId, tabs: [...tabs.values()].map(({ id, title, url, favicon, loading, canGoBack, canGoForward, sleeping, incog, view, certErr, q }) => ({ id, title, ai: !!q?.run, url, favicon, loading, canGoBack, canGoForward, sleeping, incog: !!incog, sec: site.sec(url, certErr), risk: scam && !incog ? site.risk(url) : null, starred: !incog && bm.has(url), blocked: view ? block.count(view.webContents.id) : 0, shield: !incog && block.enabled(url), zoom: view ? Math.round(view.webContents.getZoomFactor() * 100) : 100 })) }))
+const sendTabs = () => !win?.isDestroyed() && (send('ai:tab', { title: active()?.title, url: active()?.url, favicon: active()?.favicon, incog: !!active()?.incog }), toBar('tabs', { activeId, tabs: [...tabs.values()].map(t => {
+  const wc = t.view?.webContents
+  let pid = 0
+  try { pid = wc && !wc.isDestroyed() ? wc.getOSProcessId() : 0 } catch {}
+  return { id: t.id, title: t.title, ai: !!t.q?.run, url: t.url, favicon: t.favicon, loading: t.loading, canGoBack: t.canGoBack, canGoForward: t.canGoForward, sleeping: t.sleeping, incog: !!t.incog, pinned: !!t.pinned, muted: !!t.muted, audible: !!(wc && !wc.isDestroyed() && wc.isCurrentlyAudible()), groupId: t.groupId || '', reader: !!t.reader, memory: processMemory.get(pid) || 0, sec: site.sec(t.url, t.certErr), risk: scam && !t.incog ? site.risk(t.url) : null, starred: !t.incog && bm.has(t.url), blocked: wc && !wc.isDestroyed() ? block.count(wc.id) : 0, shield: !t.incog && block.enabled(t.url), zoom: wc && !wc.isDestroyed() ? Math.round(wc.getZoomFactor() * 100) : 100 }
+}) }))
 const active = () => tabs.get(activeId)
 const tabOf = wc => [...tabs.values()].find(t => t.view?.webContents === wc)
-// which tab a renderer message came from: the page itself, its quick-ask overlay, or the toolbar (meaning the active tab)
-const ctxTab = e => { const wc = e.sender; return tabOf(wc) || [...tabs.values()].find(t => t.q?.view?.webContents === wc) || (wc === bar?.webContents || wc === side?.webContents ? active() : null) } // the toolbar and the sidebar both act on the active tab
+const ctxTab = e => { const wc = e.sender; return tabOf(wc) || [...tabs.values()].find(t => t.q?.view?.webContents === wc) || (wc === bar?.webContents || wc === side?.webContents ? active() : null) }
 const SET = () => path.join(app.getPath('userData'), 'settings.json')
-const conf = (k, v) => { let s = {}; try { s = JSON.parse(fs.readFileSync(SET(), 'utf8')) } catch {} if (v === undefined) return s[k]; s[k] = v; put(SET(), JSON.stringify(s, null, 2)) }
-const isWebUrl = u => /^(https?|qat|chrome-extension):/i.test(u) // what pages and the assistant may open, no file: or javascript:
-let boot = Promise.resolve(), warmed = new Map(), scam = conf('scamCheck') !== false // ai scam check, on unless turned off in settings
-// dns + tls done before the click, saves a round trip or three on the actual load. incognito preconnects on its
-// own session, otherwise the hostname leaks into the persistent session's socket and dns pool just by typing it.
+const allConf = () => { try { return JSON.parse(fs.readFileSync(SET(), 'utf8')) } catch { return {} } }
+const writeConf = s => put(SET(), JSON.stringify(s, null, 2))
+const conf = (k, v) => { const s = allConf(); if (v === undefined) return s[k]; s[k] = v; writeConf(s) }
+const homeUrl = () => prefs.homePage(allConf())
+const newTabUrl = () => prefs.newTabTarget(allConf())
+function persistSession(now = false) {
+  clearTimeout(persistTimer)
+  const save = () => sessionStore.save(sessionData(tabs.values(), activeId))
+  if (now) save(); else persistTimer = setTimeout(save, 500)
+}
+function reorderTabs() {
+  const ordered = orderPinned([...tabs.values()])
+  tabs.clear()
+  for (const t of ordered) tabs.set(t.id, t)
+}
+function setSiteValue(key, url, value, defaultValue) {
+  const host = prefs.hostOf(url), s = allConf()
+  if (!host) return
+  s[key] ||= {}
+  if (JSON.stringify(value) === JSON.stringify(defaultValue)) delete s[key][host]; else s[key][host] = value
+  writeConf(s)
+}
+const isWebUrl = u => /^(https?|qat|chrome-extension):/i.test(u)
+let boot = Promise.resolve(), warmed = new Map(), scam = conf('scamCheck') !== false
+// incognito preconnects on its own session to avoid leaking hostnames to persistent pool
 const warm = (u, incog) => { let o; try { o = new URL(u).origin } catch { return } if (!/^https?:/.test(o)) return; const k = (incog ? 'i:' : '') + o; if (Date.now() - (warmed.get(k) || 0) < 10000) return; if (warmed.size > 300) warmed.clear(); warmed.set(k, Date.now()); (incog ? incogSession() : session.defaultSession).preconnect({ url: o, numSockets: 1 }) }
 
-// chrome's layout: loose bookmarks and "Bookmarks bar" folder on the bar, its subfolders as dropdowns, everything else under Other bookmarks
 function sendBm() {
   const items = [], folders = new Map(), other = [], it = ({ url, title, icon }) => ({ url, title, icon })
   for (const b of bm.all()) {
@@ -93,21 +117,14 @@ function sendBm() {
   }
   toBar('bookmarks', { show: conf('bookmarksBar') !== false && (items.length > 0 || other.length > 0), items, other })
 }
-const sendExts = () => toBar('exts', ext.list().filter(x => x.on).map(({ id, name, icon, pin, popup, options }) => ({ id, name, icon, pin, popup: !!(popup || options) })))
-
-function toUrl(s) {
-  s = s.trim()
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^(about|data|file|view-source):/i.test(s)) return s
-  if (/^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|192\.168\.\d+\.\d+|\[::1\])(:\d+)?([/?#]|$)/i.test(s)) return 'http://' + s // dev servers and the router are plain http
-  if (!/\s/.test(s) && s.includes('.')) return 'https://' + s
-  return 'https://www.google.com/search?q=' + encodeURIComponent(s)
-}
+const sendExts = () => toBar('exts', ext.list().map(({ id, name, icon, pin, on, popup, options }) => ({ id, name, icon, pin, on, popup: !!(popup || options), options })))
 
 function shortcut(input) {
   if (input.type !== 'keyDown') return false
   const c = input.control || input.meta, k = input.key.toLowerCase()
   if (c && !input.shift && !input.alt && k === ' ') active()?.q?.open && live(active().q.view) ? active().q.view.webContents.send('quick:shut') : toggleQuick(true) // closing goes through the page so it can fade out
-  else if (c && !input.shift && !input.alt && k === 't') newTab(HOME, false, active()?.incog) // same window, so it stays incognito
+  else if (c && input.shift && !input.alt && k === 't') reopenClosedTab()
+  else if (c && !input.shift && !input.alt && k === 't') newTab(undefined, false, active()?.incog)
   else if (c && input.shift && !input.alt && k === 'n') newIncognito()
   else if (c && k === 'w') closeTab(activeId)
   else if (c && k === 'l') focusOmnibox()
@@ -118,7 +135,11 @@ function shortcut(input) {
   else if (c && k === 'tab') cycle(input.shift ? -1 : 1)
   else if (input.alt && k === 'arrowleft') active().view?.webContents.navigationHistory.goBack()
   else if (input.alt && k === 'arrowright') active().view?.webContents.navigationHistory.goForward()
+  else if (input.alt && k === 'home') active().view?.webContents.loadURL(homeUrl()).catch(() => {})
   else if (c && input.shift && k === 'i') active().view?.webContents.toggleDevTools()
+  else if (c && k === 'f') toBar('find:open')
+  else if (c && k === 'p') printPage()
+  else if (c && k === 's') savePage()
   else if (c && (k === '=' || k === '+')) zoom(1)
   else if (c && k === '-') zoom(-1)
   else if (c && k === '0') zoom(0)
@@ -127,12 +148,14 @@ function shortcut(input) {
   return true
 }
 
-const ZOOMS = [.25, .33, .5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5] // chrome's steps
+const ZOOMS = [.25, .33, .5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]
 function zoom(d) {
-  const wc = active().view?.webContents
+  const t = active(), wc = t?.view?.webContents
   if (!wc) return
   const i = ZOOMS.findIndex(z => z >= wc.getZoomFactor() - .001)
-  wc.setZoomFactor(d ? ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + d))] : 1)
+  const factor = d ? ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + d))] : 1
+  wc.setZoomFactor(factor)
+  if (!t.incog) setSiteValue('siteZoom', wc.getURL() || t.url, factor, 1)
   sendTabs()
 }
 
@@ -145,45 +168,79 @@ function cycle(d) {
   activate(ids[(ids.indexOf(activeId) + d + ids.length) % ids.length])
 }
 
+async function applyJavaScript(tab) {
+  const wc = tab.view?.webContents
+  if (!wc || wc.isDestroyed()) return
+  const enabled = prefs.javascriptFor(allConf(), tab.url)
+  if (enabled && !wc.debugger.isAttached()) return
+  try {
+    if (!wc.debugger.isAttached()) wc.debugger.attach('1.3')
+    await wc.debugger.sendCommand('Emulation.setScriptExecutionDisabled', { value: !enabled })
+    if (enabled) wc.debugger.detach()
+  } catch (e) { console.warn('site JavaScript: ' + e.message) }
+}
+
+function applySiteSettings(tab) {
+  const wc = tab.view?.webContents
+  if (!wc || wc.isDestroyed()) return
+  wc.setZoomFactor(prefs.zoomFor(allConf(), tab.url))
+  wc.setAudioMuted(!!tab.muted)
+  applyJavaScript(tab)
+}
+
 function attach(tab) {
   const view = tab.view = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'tab-preload.js'), backgroundThrottling: true, spellcheck: false, sandbox: true, ...(tab.incog && { partition: INCOG }) } })
   const wc = view.webContents
   const sync = () => { tab.url = wc.getURL() || tab.url; tab.loading = wc.isLoading(); tab.canGoBack = wc.navigationHistory.canGoBack(); tab.canGoForward = wc.navigationHistory.canGoForward(); sendTabs() }
   wc.on('page-title-updated', (e, t) => { tab.title = t; !tab.incog && hist.title(wc.getURL(), t); sync() })
-  wc.on('did-navigate', (e, u) => { !tab.incog && hist.visit(u, tab.typed); tab.typed = false })
-  wc.on('did-start-navigation', e => { if (e.isMainFrame && !e.isSameDocument) { block.reset(wc.id); tab.favicon = ''; tab.certErr = '' } })
-  wc.on('did-fail-load', (e, code, desc, u, main) => { if (main && /^ERR_(CERT|SSL)/.test(desc)) { tab.certErr = desc; sync() } }) // chromium refused the certificate, the page never loaded
-  const check = () => scam && !tab.incog && !tab.certErr && !wc.isDestroyed() && ready() && site.scan(wc, wc.getURL(), ask, sendTabs) // incognito never sends page text to the ai
-  wc.on('dom-ready', () => setTimeout(check, 600)) // ads can keep a page loading forever, the text is there by now
+  wc.on('did-navigate', (e, u) => {
+    const upgraded = !tab.incog && conf('forceHttps') !== false ? forceHttps(u, site.knownHosts()) : u
+    if (upgraded !== u) return wc.loadURL(upgraded).catch(() => {})
+    tab.url = u || tab.url
+    !tab.incog && hist.visit(u, tab.typed); tab.typed = false
+    applySiteSettings(tab)
+    persistSession()
+  })
+  wc.on('did-start-navigation', e => { if (e.isMainFrame && !e.isSameDocument) { block.reset(wc.id); tab.favicon = ''; tab.certErr = ''; tab.reader = false; applyJavaScript(tab) } })
+  wc.on('did-fail-load', (e, code, desc, u, main) => { if (main && /^ERR_(CERT|SSL)/.test(desc)) { tab.certErr = desc; sync() } })
+  const check = () => scam && !tab.incog && !tab.certErr && !wc.isDestroyed() && ready() && site.scan(wc, wc.getURL(), ask, sendTabs)
+  wc.on('dom-ready', () => { applySiteSettings(tab); setTimeout(check, 600) }) // ads can keep a page loading forever, the text is there by now
   wc.on('did-stop-loading', check)
   wc.on('did-navigate-in-page', (e, u, main) => main && setTimeout(check, 1500)) // youtube and co swap pages without loading, big sites get a verdict per page
   wc.on('page-favicon-updated', (e, f) => { tab.favicon = f[0]; sync(); !tab.incog && bm.icon(wc.getURL(), f[0]) && sendBm(); !tab.incog && hist.icon(wc.getURL(), f[0]) })
+  wc.on('found-in-page', (e, result) => tab === active() && toBar('find:result', { matches: result.matches, activeMatch: result.activeMatchOrdinal }))
+  wc.on('destroyed', () => previews.delete(tab.id))
   for (const ev of ['did-start-loading', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page']) wc.on(ev, sync)
   keys(wc)
-  wc.setWindowOpenHandler(({ url }) => { isWebUrl(url) && newTab(url, false, tab.incog); return { action: 'deny' } }) // a link from an incognito tab stays incognito
+  wc.setWindowOpenHandler(({ url }) => { isWebUrl(url) && newTab(url, false, tab.incog); return { action: 'deny' } })
   wc.on('input-event', (e, i) => tab === active() && heat(i.type === 'mouseMove' ? 100 : 700))
   wc.on('context-menu', (e, p) => menu(wc, p))
-  wc.on('console-message', e => e.message === '__qat:stop' && ai.stop(true)) // the stop pill the agent overlay puts on the page
+  wc.on('console-message', e => e.message === '__qat:stop' && ai.stop(true))
   if (!tab.incog) crx.addTab(wc, win) // extensions throw if handed a tab from a different session
   for (const ev of ['did-stop-loading', 'did-navigate-in-page', 'dom-ready']) wc.on(ev, () => tab === active() && heat(1500))
-  wc.on('update-target-url', (e, u) => warm(u, tab.incog)) // hovering a link, it usually gets clicked
+  wc.on('update-target-url', (e, u) => warm(u, tab.incog))
   const h = tab.hist
   tab.hist = null
-  boot.then(() => !wc.isDestroyed() && (h ? wc.navigationHistory.restore(h) : wc.loadURL(tab.url)).catch(() => {}))
+  boot.then(async () => {
+    if (wc.isDestroyed()) return
+    await applyJavaScript(tab)
+    applySiteSettings(tab)
+    await Promise.resolve(h ? wc.navigationHistory.restore(h) : wc.loadURL(tab.url)).catch(() => {})
+  })
 }
 
 let lastFrame, snapAt = 0, snapT = 0
 function push(image) {
   if (image.isEmpty() || !live(bar) || bar.webContents.isLoading()) return
   const raw = image.toBitmap()
-  if (lastFrame?.equals(raw)) return // most frames are the same, skip the resize, the ipc and the bar's texture upload
+  if (lastFrame?.equals(raw)) return
   lastFrame = raw
   image = image.resize({ width: Math.round(pw / 2), height: STRIP / 2, quality: 'good' })
   const { width, height } = image.getSize()
   toBar('glass:frame', { width, height, data: image.toBitmap() })
 }
 
-// only the 52px strip gets read back, 30fps while the user scrolls or types, 2fps otherwise. uncapped it ate the main thread
+// capped at 30fps when active, 2fps idle; uncapped ate main thread
 function snap() {
   const wc = active()?.view?.webContents
   if (!wc || wc.isDestroyed() || !win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) return
@@ -196,7 +253,6 @@ function snap() {
 }
 const heat = ms => { hot = Math.max(hot, Date.now() + ms); snap(); sideSnap() }
 
-// the chat panel's glass is tinted by the half of the page next to it, a 40px wide copy is plenty for that
 let sideAt = 0, sideBusy = false
 function sideSnap() {
   const wc = active()?.view?.webContents
@@ -207,7 +263,6 @@ function sideSnap() {
   wc.capturePage({ x, y: 0, width: pw - x, height: h }).then(img => { img = img.resize({ width: 40, quality: 'good' }); const { width, height } = img.getSize(); send('glass:frame', { width, height, data: img.toBitmap() }) }, () => {}).finally(() => { sideBusy = false })
 }
 
-// ctrl+space: the takeover look from agent.js, with an ask box in its bar. each tab has its own, so one can keep working while you use another tab
 const qTab = wc => [...tabs.values()].find(t => t.q?.view.webContents === wc)
 function toggleQuick(open, tab = active()) {
   if (!tab?.view) return
@@ -243,7 +298,7 @@ function quickSnap() {
   quickBusy = true
   wc.capturePage().then(img => { img = img.resize({ width: Math.round(pw / 3), quality: 'good' }); const { width, height } = img.getSize(); live(q.view) && q.view.webContents.send('glass:frame', { width, height, data: img.toBitmap() }) }, () => {}).finally(() => { quickBusy = false })
 }
-// the agent opened or switched tabs, its ask box goes with it. a page that gets pulled off the window stops drawing, so a working tab stays under the one you're on
+// pulled-off pages stop drawing, so a working tab stays under active
 function moveQuick(from, to) {
   if (!from?.q || from === to) return
   if (to.sleeping) { to.sleeping = false; attach(to) }
@@ -292,8 +347,8 @@ function layout() {
   for (const t of tabs.values()) if (t !== active() && t.q?.run) t.view?.setBounds(box)
 }
 
-function menu(wc, p) { // chrome's right click basics plus whatever extensions added
-  const h = wc.navigationHistory, t = [], tab = tabOf(wc), incog = !!tab?.incog // links opened from an incognito page must stay incognito, or they land in history
+function menu(wc, p) {
+  const h = wc.navigationHistory, t = [], tab = tabOf(wc), incog = !!tab?.incog
   if (p.linkURL) t.push({ label: 'Open link in new tab', click: () => newTab(p.linkURL, false, incog) }, { label: 'Copy link address', click: () => clipboard.writeText(p.linkURL) }, { type: 'separator' })
   if (p.mediaType === 'image') t.push({ label: 'Open image in new tab', click: () => newTab(p.srcURL, false, incog) }, { label: 'Copy image', click: () => wc.copyImageAt(p.x, p.y) }, { type: 'separator' })
   if (p.isEditable) t.push({ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' })
@@ -305,18 +360,21 @@ function menu(wc, p) { // chrome's right click basics plus whatever extensions a
   Menu.buildFromTemplate(t).popup()
 }
 
-function newTab(url = HOME, bg, incog) {
-  const tab = { id: nextId++, title: incog ? 'New Incognito Tab' : 'New Tab', url, favicon: '', loading: true, canGoBack: false, canGoForward: false, sleeping: false, incog: !!incog, lastActive: Date.now() }
+function newTab(url, bg, incog, state = {}) {
+  const destination = url || state.url || newTabUrl()
+  const tab = { id: nextId++, title: state.title || (incog ? 'New Incognito Tab' : 'New Tab'), url: destination, favicon: state.favicon || '', loading: true, canGoBack: false, canGoForward: false, sleeping: false, incog: !!incog, pinned: !!state.pinned, muted: !!state.muted, groupId: state.groupId || '', hist: state.hist || null, lastActive: Date.now() }
   tabs.set(tab.id, tab)
+  reorderTabs()
   quiet = bg // the extensions lib selects every tab it's handed, a background one shouldn't steal the window
   attach(tab)
   quiet = false
   if (bg) { const a = active(); a && !a.incog && a.view && crx.selectTab(a.view.webContents); sendTabs() } else activate(tab.id)
+  persistSession()
   return tab
 }
 
-function newIncognito(url = HOME) {
-  return newTab(url, false, true)
+function newIncognito(url) {
+  return newTab(url || newTabUrl(), false, true)
 }
 
 function activate(id) {
@@ -338,23 +396,67 @@ function activate(id) {
   if (tab.q?.open && live(tab.q.view) && !tab.q.view.webContents.isLoading()) showQuick(tab)
   !tab.incog && crx.selectTab(tab.view.webContents)
   sendTabs()
+  persistSession()
 }
 
-function closeTab(id) {
+function closeTab(id, record = true) {
   const tab = tabs.get(id)
   if (!tab) return
   const ids = [...tabs.keys()], i = ids.indexOf(id)
+  if (record) closedTabs.push(tab)
+  previews.delete(id)
   if (live(tab.q?.view)) { win.contentView.removeChildView(tab.q.view); tab.q.view.webContents.close(); tab.q = null }
   if (tab.view) { block.reset(tab.view.webContents.id); win.contentView.removeChildView(tab.view); tab.view.webContents.close(); tab.view = null }
   tabs.delete(id)
+  persistSession()
   if (!tabs.size) return newTab()
   if (id === activeId) activate([...tabs.keys()][Math.min(i, tabs.size - 1)])
   else sendTabs()
 }
 
+function reopenClosedTab() {
+  const state = closedTabs.pop()
+  if (!state) return
+  delete state.id
+  newTab(state.url, false, false, state)
+}
+
+function duplicateTab(id) {
+  const t = tabs.get(id)
+  if (!t) return
+  const state = t.incog ? { url: t.url, title: t.title, favicon: t.favicon, muted: t.muted, groupId: t.groupId, hist: t.view?.webContents.navigationHistory ? { entries: t.view.webContents.navigationHistory.getAllEntries(), index: t.view.webContents.navigationHistory.getActiveIndex() } : t.hist } : tabSnapshot(t)
+  newTab(t.url, false, t.incog, { ...state, pinned: false })
+}
+
+function toggleMute(id) {
+  const t = tabs.get(id)
+  if (!t) return
+  t.muted = !t.muted
+  if (t.view && !t.view.webContents.isDestroyed()) t.view.webContents.setAudioMuted(t.muted)
+  sendTabs(); persistSession()
+}
+
+function togglePin(id) {
+  const t = tabs.get(id)
+  if (!t) return
+  t.pinned = !t.pinned
+  reorderTabs(); sendTabs(); persistSession()
+}
+
+function groupTab(id, groupId) {
+  const t = tabs.get(id)
+  if (!t) return
+  t.groupId = groupId || ''
+  sendTabs(); persistSession()
+}
+
+function closeTabs(ids, except) {
+  for (const id of ids) if (id !== except) closeTab(id)
+}
+
 function sleep(tab) {
   const h = tab.view.webContents.navigationHistory
-  tab.hist = { entries: h.getAllEntries(), index: h.getActiveIndex() } // waking up keeps back/forward and scroll
+  tab.hist = { entries: h.getAllEntries(), index: h.getActiveIndex() }
   tab.sleeping = true
   tab.loading = false
   block.reset(tab.view.webContents.id)
@@ -363,21 +465,26 @@ function sleep(tab) {
   tab.view = null
 }
 
-const idle = () => [...tabs.values()].filter(t => t.id !== activeId && !t.sleeping && !t.q?.run && !t.view.webContents.isCurrentlyAudible())
+const idle = () => [...tabs.values()].filter(t => t.id !== activeId && !t.pinned && !t.sleeping && !t.q?.run && t.view && !t.view.webContents.isCurrentlyAudible())
 
 function sleepTabs(all) {
-  for (const t of idle()) if (all || Date.now() - t.lastActive > SLEEP_MS) sleep(t)
-  sendTabs()
+  const threshold = prefs.sleepMilliseconds(allConf())
+  for (const t of idle()) if (all || Date.now() - t.lastActive > threshold) sleep(t)
+  sendTabs(); persistSession()
 }
 
 function meter() {
-  const mb = Math.round(app.getAppMetrics().reduce((s, m) => s + m.memory.privateBytes, 0) / 1024)
+  const metrics = app.getAppMetrics()
+  processMemory = memoryByProcess(metrics)
+  const mb = Math.round(metrics.reduce((s, m) => s + (m.memory.privateBytes || 0), 0) / 1024)
   toBar('mem', mb)
-  const lru = mb > BUDGET && idle().sort((a, b) => a.lastActive - b.lastActive)[0]
-  if (lru) { sleep(lru); sendTabs() }
+  const lru = mb > prefs.memoryBudget(allConf(), os.totalmem()) && idle().sort((a, b) => a.lastActive - b.lastActive)[0]
+  if (lru) sleep(lru)
+  sendTabs()
 }
 
 function createWindow() {
+  sessionStore = new SessionStore(path.join(app.getPath('userData'), 'session.json'))
   win = new BaseWindow({
     width: 1280, height: 820, minWidth: 720, minHeight: 480, frame: false, icon: path.join(__dirname, 'ui', process.platform === 'win32' ? 'icon.ico' : 'icon.png'), backgroundColor: '#16171a', // acrylic under a playing video flashed white on windows
     ...(process.platform === 'darwin' && { vibrancy: 'under-window', visualEffectState: 'active' }),
@@ -386,7 +493,6 @@ function createWindow() {
   bar.setBackgroundColor('#00000000')
   win.contentView.addChildView(bar)
   bar.webContents.loadFile(path.join(__dirname, 'ui', 'bar.html'))
-  // extensions load while the toolbar does, only the first page waits on them and widevine (castlabs fetches the cdm on first run)
   boot = Promise.all([ext.start().then(sendExts), components.whenReady().catch(e => console.warn('widevine: ' + e.message))])
   keys(bar.webContents)
   win.on('maximize', () => toBar('maximized', true))
@@ -398,31 +504,190 @@ function createWindow() {
     clearTimeout(snapT)
     snapT = 0
   })
-  newTab(HOME, false, wantIncog) // wantIncog is set when the taskbar jump list launched an incognito window
+  const restored = !wantIncog ? sessionStore.load() : { tabs: [], active: 0 }
+  if (restored.tabs.length) {
+    const made = restored.tabs.map((state, i) => newTab(state.url, i !== restored.active, false, state))
+    activate(made[restored.active]?.id || made[0].id)
+  } else newTab(undefined, false, wantIncog)
   wantIncog = false
   meter()
   timers.push(setInterval(meter, 5000), setInterval(sleepTabs, 30000))
 }
 
-ipcMain.on('tab:new', (e, url) => newTab(url, false, ctxTab(e)?.incog)) // a new tab inherits the incognito-ness of the page that asked for it
+function showTabMenu(id) {
+  const t = tabs.get(id)
+  if (!t) return
+  const ids = [...tabs.keys()]
+  const group = label => ({ label, type: 'radio', checked: (t.groupId || '') === (label === 'None' ? '' : label.toLowerCase()), click: () => groupTab(id, label === 'None' ? '' : label.toLowerCase()) })
+  Menu.buildFromTemplate([
+    { label: t.muted ? 'Unmute tab' : 'Mute tab', click: () => toggleMute(id) },
+    { label: t.pinned ? 'Unpin tab' : 'Pin tab', click: () => togglePin(id) },
+    { label: 'Tab group', submenu: ['None', 'Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Purple', 'Pink'].map(group) },
+    { type: 'separator' },
+    { label: 'Duplicate tab', click: () => duplicateTab(id) },
+    { label: 'Reopen closed tab', enabled: !!closedTabs.items.length, click: reopenClosedTab },
+    { label: 'Move tab to new window', click: () => moveToNewWindow(id) },
+    { type: 'separator' },
+    { label: 'Copy tab URL', click: () => clipboard.writeText(t.url) },
+    { label: 'Copy tab title', click: () => clipboard.writeText(t.title) },
+    { type: 'separator' },
+    { label: 'Close tabs to the right', enabled: ids.indexOf(id) < ids.length - 1, click: () => closeTabs(closeRight(ids, id)) },
+    { label: 'Close other tabs', enabled: ids.length > 1, click: () => closeTabs(closeOthers(ids, id), id) },
+    { label: 'Close tab', click: () => closeTab(id) },
+  ]).popup()
+}
+
+function moveToNewWindow(id) {
+  const t = tabs.get(id)
+  if (!t) return
+  const bounds = win.getBounds()
+  const other = new BaseWindow({ x: bounds.x + 32, y: bounds.y + 32, width: bounds.width, height: bounds.height, frame: true, title: t.title, backgroundColor: '#16171a', icon: path.join(__dirname, 'ui', process.platform === 'win32' ? 'icon.ico' : 'icon.png') })
+  const view = new WebContentsView({ webPreferences: { preload: path.join(__dirname, 'tab-preload.js'), sandbox: true, spellcheck: false, ...(t.incog && { partition: INCOG }) } })
+  const wc = view.webContents
+  const fit = () => { const { width, height } = other.getContentBounds(); !other.isDestroyed() && view.setBounds({ x: 0, y: 0, width, height }) }
+  other.contentView.addChildView(view)
+  other.on('resize', fit)
+  other.on('closed', () => { if (!wc.isDestroyed()) wc.close(); detachedWindows.delete(other) })
+  wc.on('page-title-updated', (e, title) => !other.isDestroyed() && other.setTitle(title))
+  wc.on('context-menu', (e, p) => menu(wc, p))
+  wc.setWindowOpenHandler(({ url }) => { isWebUrl(url) && newTab(url, false, t.incog); return { action: 'deny' } })
+  wc.setAudioMuted(!!t.muted)
+  fit(); detachedWindows.add(other)
+  wc.loadURL(t.url).catch(() => {})
+  closeTab(id, false)
+}
+
+async function toggleReader() {
+  const t = active(), wc = t?.view?.webContents
+  if (!wc || !/^https?:/.test(t.url)) return { reader: false }
+  if (t.reader) {
+    t.reader = false
+    await wc.reload()
+  } else {
+    const source = await wc.executeJavaScript('document.documentElement.outerHTML')
+    const article = extractArticle(source)
+    await wc.executeJavaScript(`document.open(); document.write(${JSON.stringify(readerHtml(article))}); document.close()`)
+    t.reader = true
+  }
+  sendTabs()
+  return { reader: !!t.reader }
+}
+
+async function printPage() {
+  const wc = active()?.view?.webContents
+  if (!wc) return
+  try { await wc.print({}) } catch (e) { dialog.showErrorBox('Print failed', e.message) }
+}
+
+async function savePage() {
+  const t = active(), wc = t?.view?.webContents
+  if (!wc) return
+  const name = (t.title || prefs.hostOf(t.url) || 'page').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100)
+  const picked = await dialog.showSaveDialog(win, { title: 'Save page as', defaultPath: name + '.html', filters: [{ name: 'Web page, complete', extensions: ['html'] }] })
+  if (picked.canceled || !picked.filePath) return
+  try { await wc.savePage(picked.filePath, 'HTMLComplete') } catch (e) { dialog.showErrorBox('Save failed', e.message) }
+}
+
+async function viewSource() {
+  const t = active(), wc = t?.view?.webContents
+  if (!wc) return
+  const html = await wc.executeJavaScript('document.documentElement.outerHTML')
+  const id = String(sourceId++)
+  sources.set(id, { title: t.title, html })
+  setTimeout(() => sources.delete(id), 300000)
+  newTab('qat://source#' + id, false, t.incog)
+}
+
+function installCookiePolicy(s, requestHeaders) {
+  const topUrl = d => { try { return webContents.fromId(d.webContentsId)?.getURL() || d.referrer || '' } catch { return d.referrer || '' } }
+  const blocked = (d, url) => {
+    const hosts = new Set(Object.entries(allConf().cookiePolicies || {}).filter(([, v]) => v?.blockThirdParty === true).map(([h]) => h))
+    return thirdParty(url, topUrl(d), hosts)
+  }
+  s.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (d, cb) => {
+    let headers = filterCookieHeaders(d.requestHeaders, blocked(d, d.url))
+    if (requestHeaders) headers = requestHeaders(d, headers)
+    cb({ requestHeaders: headers })
+  })
+  s.webRequest.onHeadersReceived({ urls: ['http://*/*', 'https://*/*'] }, (d, cb) => cb({ responseHeaders: filterSetCookie(d.responseHeaders, blocked(d, d.url)) }))
+}
+
+const tokenFile = () => path.join(app.getPath('userData'), 'github-token.json')
+function githubToken() {
+  if (process.env.GH_TOKEN || process.env.GITHUB_TOKEN) return process.env.GH_TOKEN || process.env.GITHUB_TOKEN
+  try {
+    const data = JSON.parse(fs.readFileSync(tokenFile(), 'utf8'))
+    return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(data.token, 'base64')) : ''
+  } catch { return '' }
+}
+function syncClient() {
+  return new GistSync({ token: githubToken, gistId: () => conf('gistId') || '', saveGistId: id => conf('gistId', id), fetch })
+}
+const syncStatus = () => ({ configured: !!githubToken(), gistId: conf('gistId') || '' })
+const settingKeys = new Set(['homePage', 'newTabPage', 'newTabCustom', 'hibernationMinutes', 'memoryMultiplier', 'bookmarksBar', 'scamCheck', 'forceHttps'])
+
+ipcMain.on('tab:new', (e, url) => newTab(url, false, ctxTab(e)?.incog))
 ipcMain.on('tab:incog', () => newIncognito())
 ipcMain.on('tab:close', (e, id) => closeTab(id))
 ipcMain.on('tab:activate', (e, id) => activate(id))
-ipcMain.on('nav:go', (e, text) => { active().typed = true; active().view.webContents.loadURL(toUrl(text)).catch(() => {}) })
+const barTab = (e, id) => e.sender === bar?.webContents ? tabs.get(id) : null
+ipcMain.on('tab:menu', (e, id) => barTab(e, id) && showTabMenu(id))
+ipcMain.on('tab:mute', (e, id) => barTab(e, id) && toggleMute(id))
+ipcMain.on('tab:pin', (e, id) => barTab(e, id) && togglePin(id))
+ipcMain.on('tab:group', (e, id, group) => barTab(e, id) && groupTab(id, group))
+ipcMain.on('tab:duplicate', (e, id) => barTab(e, id) && duplicateTab(id))
+ipcMain.on('tab:reopen', e => e.sender === bar?.webContents && reopenClosedTab())
+ipcMain.on('tab:close-right', (e, id) => { if (barTab(e, id)) closeTabs(closeRight([...tabs.keys()], id)) })
+ipcMain.on('tab:close-others', (e, id) => { if (barTab(e, id)) closeTabs(closeOthers([...tabs.keys()], id), id) })
+ipcMain.on('tab:copy', (e, id, field) => { const t = barTab(e, id); if (t) clipboard.writeText(field === 'title' ? t.title : t.url) })
+ipcMain.on('tab:move-window', (e, id) => barTab(e, id) && moveToNewWindow(id))
+ipcMain.handle('tab:preview', async (e, id) => {
+  const t = barTab(e, id), wc = t?.view?.webContents
+  if (!wc || wc.isDestroyed()) return null
+  const cached = previews.get(id)
+  if (cached && Date.now() - cached.at < 2000) return cached.data
+  try {
+    const image = await wc.capturePage()
+    const data = image.resize({ width: 320, quality: 'good' }).toDataURL()
+    previews.set(id, { at: Date.now(), data })
+    return data
+  } catch { return null }
+})
+ipcMain.on('nav:go', (e, text) => {
+  const t = active(); if (!t?.view) return
+  let url = toUrl(text)
+  if (!t.incog && conf('forceHttps') !== false) url = forceHttps(url, site.knownHosts())
+  t.typed = true; t.url = url; t.view.webContents.loadURL(url).catch(() => {})
+})
 ipcMain.on('bar:height', (e, h) => { barH = Math.max(STRIP, Math.min(h, win.getContentBounds().height)); layout() })
 ipcMain.on('shield:toggle', () => { const t = active(); if (t.incog) return; block.toggle(t.url); block.reset(t.view.webContents.id); t.view.webContents.reload(); sendTabs() })
+ipcMain.handle('shield:info', e => {
+  const t = active()
+  if (e.sender !== bar?.webContents || !t) return null
+  return { deep: block.deep(), scam, enabled: block.enabled(t.url), blocked: t.view ? block.count(t.view.webContents.id) : 0 }
+})
+ipcMain.handle('block:list', e => { const t = active(); return e.sender === bar?.webContents && t?.view ? block.list(t.view.webContents.id) : [] })
+ipcMain.handle('block:set-bar', async (e, value) => { if (e.sender !== bar?.webContents) return false; const result = await block.setDeep(value); sendTabs(); return result })
+ipcMain.handle('scam:set-bar', (e, value) => { if (e.sender !== bar?.webContents) return false; scam = !!value; conf('scamCheck', scam); sendTabs(); return scam })
+ipcMain.handle('reader:toggle', e => e.sender === bar?.webContents ? toggleReader() : { reader: false })
+ipcMain.on('page:print', e => e.sender === bar?.webContents && printPage())
+ipcMain.on('page:save', e => e.sender === bar?.webContents && savePage())
+ipcMain.on('page:source', e => e.sender === bar?.webContents && viewSource())
+ipcMain.on('find:start', (e, text) => { const wc = active()?.view?.webContents; if (e.sender !== bar?.webContents || !wc) return; text ? wc.findInPage(String(text), { forward: true, findNext: false }) : wc.stopFindInPage('clearSelection') })
+ipcMain.on('find:next', (e, text, forward) => { const wc = active()?.view?.webContents; if (e.sender === bar?.webContents && wc && text) wc.findInPage(String(text), { forward: forward !== false, findNext: true }) })
+ipcMain.on('find:stop', e => { const wc = active()?.view?.webContents; if (e.sender === bar?.webContents && wc) wc.stopFindInPage('clearSelection') })
 const qatPage = e => !!e.senderFrame?.url.startsWith('qat://')
 ipcMain.handle('block:get', e => qatPage(e) ? block.deep() : undefined)
 ipcMain.handle('block:set', (e, v) => qatPage(e) ? block.setDeep(v) : undefined)
 ipcMain.handle('omni:match', (e, q) => {
-  // chrome does not autocomplete from your normal history in an incognito window, and neither do we
+  if (/^\s*tab:/i.test(q)) return { inline: '', items: matchTabs([...tabs.values()], q) }
   const incog = !!ctxTab(e)?.incog
   const m = incog ? { inline: '', items: [] } : hist.match(q)
   const b = bm.match(q).map(x => ({ url: x.url, title: x.title, star: true }))
   const strip = u => u.replace(/^https?:\/\/(www\.)?/, '')
   if (!m.inline) m.inline = b.map(x => strip(x.url)).find(u => u.startsWith(q.trim().toLowerCase())) || ''
   m.items = [...b, ...m.items.filter(i => !b.some(x => x.url === i.url))].slice(0, 6)
-  warm(m.inline ? toUrl(m.inline) : m.items[0]?.url || HOME, ctxTab(e)?.incog) // no match means it's probably a search
+  warm(m.inline ? toUrl(m.inline) : m.items[0]?.url || homeUrl(), ctxTab(e)?.incog)
   return m
 })
 ipcMain.on('star:toggle', star)
@@ -432,6 +697,63 @@ qh('bm:list', () => bm.all())
 qh('hist:list', () => hist.list())
 qh('hist:remove', u => hist.remove(u))
 qh('hist:clear', () => hist.clear())
+qh('hist:prune', days => hist.prune(days))
+qh('hist:export', async () => {
+  const picked = await dialog.showSaveDialog(win, { title: 'Export history', defaultPath: 'qat-history.json', filters: [{ name: 'JSON', extensions: ['json'] }] })
+  if (picked.canceled || !picked.filePath) return { canceled: true }
+  const items = hist.list()
+  fs.writeFileSync(picked.filePath, JSON.stringify(items, null, 2))
+  return { path: picked.filePath, count: items.length }
+})
+qh('bm:export-html', async () => {
+  const picked = await dialog.showSaveDialog(win, { title: 'Export bookmarks', defaultPath: 'qat-bookmarks.html', filters: [{ name: 'Netscape bookmarks', extensions: ['html'] }] })
+  if (picked.canceled || !picked.filePath) return { canceled: true }
+  const items = bm.all()
+  fs.writeFileSync(picked.filePath, bookmarkIO.toNetscape(items))
+  return { path: picked.filePath, count: items.filter(b => b.url !== '__FOLDER__').length }
+})
+qh('bm:import-html', async () => {
+  const picked = await dialog.showOpenDialog(win, { title: 'Import bookmarks', properties: ['openFile'], filters: [{ name: 'Netscape bookmarks', extensions: ['html', 'htm'] }] })
+  if (picked.canceled || !picked.filePaths[0]) return { canceled: true }
+  const items = bookmarkIO.fromNetscape(fs.readFileSync(picked.filePaths[0], 'utf8'))
+  const count = bm.add(items); sendTabs(); sendBm()
+  return { count, found: items.length }
+})
+qh('settings:get', () => ({ ...allConf(), sync: syncStatus() }))
+qh('settings:set', values => {
+  const s = allConf()
+  for (const key of settingKeys) if (Object.hasOwn(values || {}, key)) s[key] = values[key]
+  writeConf(s)
+  if (Object.hasOwn(values || {}, 'scamCheck')) scam = s.scamCheck !== false
+  sendBm(); sendTabs()
+  return { ...s, sync: syncStatus() }
+})
+qh('sync:status', syncStatus)
+qh('sync:token', token => {
+  token = String(token || '')
+  if (!token) { fs.rmSync(tokenFile(), { force: true }); return syncStatus() }
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure token storage is unavailable on this system')
+  put(tokenFile(), JSON.stringify({ token: safeStorage.encryptString(token).toString('base64') }))
+  return syncStatus()
+})
+qh('sync:upload', async () => {
+  const result = await syncClient().upload({ bookmarks: bm.all(), settings: allConf() })
+  return { ...result, ...syncStatus() }
+})
+qh('sync:download', async () => {
+  const data = await syncClient().download()
+  bm.replace(data.bookmarks)
+  const s = allConf()
+  for (const key of settingKeys) if (Object.hasOwn(data.settings, key)) s[key] = data.settings[key]
+  writeConf(s)
+  scam = s.scamCheck !== false
+  if (Object.hasOwn(data.settings, 'deepScan') && !!data.settings.deepScan !== block.deep()) await block.setDeep(data.settings.deepScan)
+  sendTabs(); sendBm()
+  return { count: data.bookmarks.length, downloadedAt: data.downloadedAt, ...syncStatus() }
+})
+qh('site:history', () => site.verdicts())
+qh('source:get', id => { const source = sources.get(String(id)); sources.delete(String(id)); return source || null })
+qh('tasks:list', () => app.getAppMetrics().map(m => ({ pid: m.pid, type: m.type, memory: Math.round((m.memory?.privateBytes || 0) / 1024), cpu: m.cpu?.percentCPUUsage || 0, tabs: [...tabs.values()].filter(t => { try { return t.view?.webContents.getOSProcessId() === m.pid } catch { return false } }).map(t => ({ id: t.id, title: t.title, url: t.url })) })))
 qh('bm:remove', (u, f) => { bm.remove(u, f); sendTabs(); sendBm() })
 qh('bm:import', d => { const n = bm.add(chrome.bookmarks(d)); sendTabs(); sendBm(); return n })
 qh('bm:create-folder', (name) => { const n = bm.createFolder(name); sendTabs(); sendBm(); return n })
@@ -440,8 +762,22 @@ qh('bm:reorder', (url, before, folder) => { bm.reorder(url, before, folder); sen
 qh('bm:remove-folder', name => { bm.removeFolder(name); sendTabs(); sendBm() })
 qh('scam:get', () => scam)
 qh('scam:set', v => { scam = !!v; conf('scamCheck', scam); return scam })
-ipcMain.handle('site:info', async e => { const t = active(); return e.sender === bar.webContents && t.view ? { ...await site.info(t.view.webContents, t.url, t.certErr), scam, ai: ready(), incog: !!t.incog } : null })
-ipcMain.on('site:view', (e, host) => e.sender === bar.webContents && !active()?.incog && site.view(host)) // never write an incognito host to disk
+ipcMain.handle('site:info', async e => { const t = active(); return e.sender === bar.webContents && t.view ? { ...await site.info(t.view.webContents, t.url, t.certErr), scam, ai: ready(), incog: !!t.incog, javascript: prefs.javascriptFor(allConf(), t.url), cookiePolicy: prefs.cookiePolicyFor(allConf(), t.url), reader: !!t.reader, zoom: prefs.zoomFor(allConf(), t.url) } : null })
+ipcMain.handle('site:set-js', async (e, enabled) => {
+  const t = active()
+  if (e.sender !== bar?.webContents || !t || t.incog) return false
+  setSiteValue('siteJavaScript', t.url, !!enabled, true)
+  await applyJavaScript(t)
+  t.view?.webContents.reload()
+  return !!enabled
+})
+ipcMain.handle('site:set-cookie-policy', (e, blockThirdParty) => {
+  const t = active()
+  if (e.sender !== bar?.webContents || !t || t.incog) return false
+  setSiteValue('cookiePolicies', t.url, { blockThirdParty: !!blockThirdParty }, { blockThirdParty: false })
+  return prefs.cookiePolicyFor(allConf(), t.url)
+})
+ipcMain.on('site:view', (e, host) => e.sender === bar.webContents && !active()?.incog && site.view(host))
 ipcMain.handle('site:del-cookies', async (e, host) => { const t = active(); if (e.sender !== bar.webContents || !t || t.incog) return { error: 'no tab' }; return { removed: await site.deleteCookies(t.view.webContents.session, host) } })
 ipcMain.on('site:rescan', e => { const wc = active()?.view?.webContents; if (e.sender !== bar.webContents || !wc || active().incog) return; site.forget(wc.getURL()); scam && ready() && site.scan(wc, wc.getURL(), ask, sendTabs) })
 qh('ext:list', () => ext.list())
@@ -450,13 +786,15 @@ qh('ext:toggle', then(id => ext.toggle(id)))
 qh('ext:remove', then(id => ext.remove(id)))
 qh('ext:import', then(d => ext.import(chrome.extensions(d))))
 qh('ext:load', then(async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Pick an unpacked extension folder' }); return r.canceled ? null : ext.add(r.filePaths[0]) }))
+ipcMain.handle('ext:toggle-bar', async (e, id) => { if (e.sender !== bar?.webContents) return false; await ext.toggle(id); sendExts(); return true })
+ipcMain.on('ext:options-bar', (e, url) => { if (e.sender === bar?.webContents && /^chrome-extension:\/\//.test(url || '') && !active()?.incog) newTab(url) })
 const fromBar = f => (e, ...a) => e.sender === bar.webContents && f(...a)
 let shutAt = 0, shutId // clicking the icon of an open popup blurs it shut first, that click shouldn't reopen it
 ipcMain.on('ext:popup', fromBar((id, r) => { const t = active(); if (t?.incog) return; return (id !== shutId || Date.now() - shutAt > 300) && crx.api.browserAction.activateClick({ extensionId: id, tabId: t?.view?.webContents.id ?? -1, anchorRect: r }) }))
 ipcMain.on('ext:pin', fromBar(id => { ext.pin(id); sendExts() }))
 ipcMain.on('bar:strip', fromBar(h => { STRIP = h; layout(); heat(500) }))
-qh('ext:open', u => /^chrome-extension:\/\//.test(u) && newTab(u)) // extensions only exist in the default session, so this must never be an incognito tab
-qh('app:reset', async () => { // wipes everything qat ever saved, then starts fresh
+qh('ext:open', u => /^chrome-extension:\/\//.test(u) && newTab(u))
+qh('app:reset', async () => {
   const s = session.defaultSession, ud = app.getPath('userData')
   for (const x of s.extensions.getAllExtensions()) s.extensions.removeExtension(x.id)
   await s.clearStorageData()
@@ -467,28 +805,8 @@ qh('app:reset', async () => { // wipes everything qat ever saved, then starts fr
   app.exit(0)
 })
 const updErr = () => ({ error: 'Auto-update is unavailable in this build' })
-ipcMain.handle('updater:check', async () => {
-  if (!autoUpdater) return updErr()
-  try {
-    const result = await autoUpdater.checkForUpdates()
-    return { available: !!result?.isUpdateAvailable }
-  } catch (e) {
-    console.error('[updater] Check failed:', e)
-    return { error: e.message }
-  }
-})
-
-ipcMain.handle('updater:download', async () => {
-  if (!autoUpdater) return updErr()
-  try {
-    await autoUpdater.downloadUpdate()
-    return { success: true }
-  } catch (e) {
-    console.error('[updater] Download failed:', e)
-    return { error: e.message }
-  }
-})
-
+ipcMain.handle('updater:check', async () => { if (!autoUpdater) return updErr(); try { const r = await autoUpdater.checkForUpdates(); return { available: !!r?.isUpdateAvailable } } catch (e) { console.error('[updater] Check failed:', e); return { error: e.message } } })
+ipcMain.handle('updater:download', async () => { if (!autoUpdater) return updErr(); try { await autoUpdater.downloadUpdate(); return { success: true } } catch (e) { console.error('[updater] Download failed:', e); return { error: e.message } } })
 ipcMain.handle('updater:install', () => autoUpdater ? autoUpdater.quitAndInstall() : undefined)
 ipcMain.handle('omni:search', (e, q) => fetch('https://suggestqueries.google.com/complete/search?client=chrome&q=' + encodeURIComponent(q), { signal: AbortSignal.timeout(1500) }).then(r => r.json()).then(j => j[1].slice(0, 5)).catch(() => []))
 ipcMain.on('nav:back', () => active().view.webContents.navigationHistory.goBack())
@@ -497,7 +815,7 @@ ipcMain.on('nav:reload', () => { const wc = active().view.webContents; wc.isLoad
 ipcMain.on('side:toggle', () => toggleSide())
 function toggleSide() {
   sidebarOpen = !sidebarOpen
-  if (!side) { // chat only exists once it's been opened, the window itself has no page
+  if (!side) {
     side = ui()
     side.setBackgroundColor('#00000000')
     keys(side.webContents)
@@ -514,15 +832,16 @@ function toggleSide() {
 }
 ipcMain.on('mem:sleep-all', () => sleepTabs(true))
 ipcMain.on('menu', (e, a) => ({
-  new: () => newTab(HOME, false, active()?.incog), incog: () => newIncognito(), settings: () => newTab('qat://settings'), bookmarks: () => newTab('qat://bookmarks'), history: () => newTab('qat://history'), bmbar: () => { conf('bookmarksBar', conf('bookmarksBar') === false); sendBm() }, extensions: () => newTab('qat://extensions'), sleep: () => sleepTabs(true), dev: () => active().view?.webContents.toggleDevTools(),
-  zin: () => zoom(1), zout: () => zoom(-1), full: () => win.setFullScreen(!win.isFullScreen()),
+  new: () => newTab(undefined, false, active()?.incog), home: () => active()?.view?.webContents.loadURL(homeUrl()).catch(() => {}), reopen: reopenClosedTab, incog: () => newIncognito(), settings: () => newTab('qat://settings'), bookmarks: () => newTab('qat://bookmarks'), history: () => newTab('qat://history'), safety: () => newTab('qat://safety'), tasks: () => newTab('qat://tasks'), bmbar: () => { conf('bookmarksBar', conf('bookmarksBar') === false); sendBm() }, extensions: () => newTab('qat://extensions'), sleep: () => sleepTabs(true), dev: () => active().view?.webContents.toggleDevTools(),
+  find: () => toBar('find:open'), reader: toggleReader, print: printPage, save: savePage, source: viewSource,
+  zin: () => zoom(1), zout: () => zoom(-1), zreset: () => zoom(0), full: () => win.setFullScreen(!win.isFullScreen()),
 })[a]?.())
 ipcMain.on('win:min', () => win.minimize())
 ipcMain.on('win:max', () => win.isMaximized() ? win.unmaximize() : win.maximize())
 ipcMain.on('win:close', () => win.close())
 ipcMain.on('ui:ready', () => { sendTabs(); sendBm(); sendExts() })
 
-const quickTabs = s => { // what a quick ask's agent sees: the tab it was opened on, wherever you are
+const quickTabs = s => {
   const own = () => qTab(s)
   return own() && {
     wc: () => own()?.view?.webContents,
@@ -551,43 +870,33 @@ function qatFile(req) {
 }
 
 app.whenReady().then(async () => {
-  if (!solo) return // another copy owns the window; app.quit() is already on its way
-  // the taskbar's right-click menu: "New Incognito window" re-launches us with --incognito
+  if (!solo) return
   if (process.platform === 'win32') try { app.setUserTasks([{ program: process.execPath, arguments: INCOG_ARG, iconPath: process.execPath, iconIndex: 0, title: 'New Incognito window', description: 'Open Qat in incognito mode (Ctrl+Shift+N)' }]) } catch (e) { console.warn('jump list: ' + e.message) }
-  // a second launch from that jump list item hands its args to the window we already have
   app.on('second-instance', (e, argv) => {
     const incog = !!argv?.includes(INCOG_ARG)
-    if (!win || win.isDestroyed()) { wantIncog ||= incog; return } // still starting up, so createWindow will open it
+    if (!win || win.isDestroyed()) { wantIncog ||= incog; return }
     if (win.isMinimized()) win.restore()
     win.focus()
     if (incog) newIncognito()
   })
-  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['https://accounts.google.com/*', 'https://accounts.youtube.com/*'] }, (d, cb) => cb({ requestHeaders: { ...d.requestHeaders, 'User-Agent': NATIVE } })) // google's sign in turns away chromium posing as chrome, electron saying it's electron gets through. header only, switching the tab's own agent mid load makes chromium reload the page
+  installCookiePolicy(session.defaultSession, (d, headers) => /^https:\/\/accounts\.(google|youtube)\.com\//.test(d.url) ? { ...headers, 'User-Agent': NATIVE } : headers) // keep Google sign-in's UA override in the same webRequest listener as cookie policy
+  installCookiePolicy(incogSession())
   protocol.handle('qat', req => { const f = qatFile(req); return f ? net.fetch(pathToFileURL(f).toString()) : new Response('Not found', { status: 404 }) })
-  crx = new ElectronChromeExtensions({ // fills in the chrome.* apis electron lacks: tabs, windows, webNavigation, contextMenus, action popups
-    createTab: d => { newTab(d.url || HOME); return [active().view.webContents, win] },
+  crx = new ElectronChromeExtensions({
+    createTab: d => { newTab(d.url); return [active().view.webContents, win] },
     selectTab: wc => { const t = tabOf(wc); t && !quiet && activate(t.id) },
     removeTab: wc => { const t = tabOf(wc); t && closeTab(t.id) },
-    createWindow: d => { newTab([d.url].flat()[0] || HOME); return win },
+    createWindow: d => { newTab([d.url].flat()[0]); return win },
   })
   crx.on('browser-action-popup-created', p => p.browserWindow.once('closed', () => { shutAt = Date.now(); shutId = p.extensionId }))
   createWindow()
   block.start(() => countTimer ||= setTimeout(() => { countTimer = null; sendTabs() }, 400))
-  
-  // Check for updates after window is created
   if (autoUpdater) autoUpdater.checkForUpdates().catch(e => console.error('[updater] Check failed:', e))
 })
 app.on('before-quit', () => {
-  timers.forEach(clearInterval)
-  clearTimeout(countTimer)
-  clearTimeout(snapT)
-  snapT = 0
-  purgeTimers.forEach(clearTimeout)
-  purgeTimers.clear()
-  warmed.clear()
-  ai?.stop?.(true) // stop any running AI runs
-  site.flush()
-  web.flush()
+  timers.forEach(clearInterval); clearTimeout(countTimer); clearTimeout(snapT); snapT = 0
+  purgeTimers.forEach(clearTimeout); purgeTimers.clear(); warmed.clear()
+  ai.stop(true); site.flush(); web.flush()
   for (const tab of tabs.values()) if (tab.q?.free) clearTimeout(tab.q.free)
 })
 app.on('will-quit', hist.flush)

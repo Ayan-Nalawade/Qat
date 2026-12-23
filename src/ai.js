@@ -31,7 +31,7 @@ const headers = (id, c) => ({ 'Content-Type': 'application/json', ...(c.key && {
 
 function setup(ipcMain, ui, browser) {
   const runs = new Map()
-  let last = Promise.resolve() // a new chat waits for the stopped run to clean up its overlay, otherwise that wipes the new run's refs
+  let last = Promise.resolve() // new chat waits for stopped run overlay cleanup so it won't wipe new refs
   const uis = () => [].concat(ui()).filter(w => w && !w.isDestroyed()), ok = e => uis().includes(e.sender) || !!e.senderFrame?.url.startsWith('qat://')
   const handle = (ch, f) => ipcMain.handle(ch, (e, ...a) => ok(e) ? f(e, ...a) : undefined)
   const on = (ch, f) => ipcMain.on(ch, (e, ...a) => ok(e) && f(e, ...a))
@@ -39,7 +39,7 @@ function setup(ipcMain, ui, browser) {
 
   handle('ai:settings', () => pub())
 
-  handle('ai:pdf', async (e, bytes) => { // text out of an uploaded pdf, the model only gets words
+  handle('ai:pdf', async (e, bytes) => {
     const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
     const task = getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, useSystemFonts: true }), doc = await task.promise
     let text = ''
@@ -91,9 +91,7 @@ function setup(ipcMain, ui, browser) {
   return { stop: sideOnly => runs.forEach(a => (!sideOnly || !a.quick) && a.abort()) } // the page's stop pill is the sidebar's, quick asks have their own button
 }
 
-// one shot, no streaming, for background jobs like the scam check
 const ready = () => { const id = pub().provider; return id === 'custom' || !!conf(id).key }
-// streams and hangs up as soon as the reply holds a full json object, and asks thinking models to keep it short
 const plain = new Set() // models that reject reasoning_effort
 async function ask(messages, on = () => {}) {
   const id = pub().provider, c = conf(id), ac = new AbortController(), t = setTimeout(() => ac.abort(), 60000)
@@ -109,7 +107,7 @@ async function ask(messages, on = () => {}) {
       const lines = buf.split(/\r?\n/)
       buf = lines.pop()
       let done = false
-      for (const l of lines) { // some gateways send "data:{", most send "data: {" — accept both, and a stray malformed line must not kill the whole answer
+      for (const l of lines) { // accept "data:{" or "data: {" and skip malformed lines
         if (!l.startsWith('data:')) continue
         const j = l.slice(5).trim()
         if (!j.startsWith('{')) continue
@@ -118,10 +116,8 @@ async function ask(messages, on = () => {}) {
         if (!d) continue
         const think = d.reasoning_content || d.reasoning
         think && on({ think }); d.content && on({ text: d.content }); out += d.content || ''
-        // hang up as soon as the reply is one complete json object (the scam check), checked per line so a trailing
-        // chunk can't get appended after it. prose that merely mentions json keeps streaming.
         const t = out.trim()
-        if (t.startsWith('{') && t.endsWith('}')) { try { JSON.parse(t); done = true; break } catch {} }
+        if (t.startsWith('{') && t.endsWith('}')) { try { JSON.parse(t); done = true; break } catch {} } // hang up once reply is a complete json object
       }
       if (done) break
     }
