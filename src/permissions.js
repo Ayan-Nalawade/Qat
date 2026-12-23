@@ -14,7 +14,14 @@ const load = () => {
 }
 const save = () => { try { put(file(), JSON.stringify(cache, null, 2)) } catch {} }
 
-const hostOf = u => { try { return new URL(u).host.toLowerCase() } catch { return '' } }
+const hostOf = u => {
+  const s = String(u || '').trim()
+  if (!s) return ''
+  if (s.includes('://')) {
+    try { return new URL(s).host.toLowerCase() } catch { return '' }
+  }
+  return s.toLowerCase().split('/')[0]
+}
 
 const get = (url, perm) => {
   const h = hostOf(url)

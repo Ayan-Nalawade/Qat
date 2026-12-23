@@ -1,6 +1,7 @@
 const stealthScript = ({ antiFingerprint = false, blockCookieBanners = false } = {}) => {
   if (!antiFingerprint && !blockCookieBanners) return ''
   return `(() => {
+    if (window.__qatStealth) return; window.__qatStealth = true;
     if (${Boolean(antiFingerprint)}) {
       const origin = location.origin || ''
       let seed = 2166136261
@@ -36,8 +37,8 @@ const stealthScript = ({ antiFingerprint = false, blockCookieBanners = false } =
           return origGetParam.apply(this, arguments)
         }
       }
-      Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 4 })
-      if ('deviceMemory' in navigator) Object.defineProperty(navigator, 'deviceMemory', { get: () => 8 })
+      Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => 4, configurable: true })
+      if ('deviceMemory' in navigator) Object.defineProperty(navigator, 'deviceMemory', { get: () => 8, configurable: true })
     }
     if (${Boolean(blockCookieBanners)}) {
       const sel = '#onetrust-banner-sdk,#CybotCookiebotDialog,.qc-cmp2-container,.fc-consent-root,[id*="cookie-banner"],[class*="cookie-consent"],[aria-label*="cookie" i][role="dialog"]'

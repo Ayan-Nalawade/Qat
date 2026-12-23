@@ -29,7 +29,7 @@ $('#gen').onclick = async () => { $('#f-pass').value = await qat.pw.generate() }
 $('#add-form').onsubmit = async e => {
   e.preventDefault()
   const entry = { url: $('#f-url').value.trim(), username: $('#f-user').value.trim(), password: $('#f-pass').value }
-  await qat.pw.add(entry)
+  await qat.pw.save(entry)
   e.target.reset()
   all = await qat.pw.list()
   draw()

@@ -146,12 +146,12 @@ function shortcut(input) {
   else if (c && !input.shift && k === 'j') newTab('qat://downloads')
   else if (c && input.shift && k === 'delete') newTab('qat://clear-data')
   else if (c && input.shift && k === 'b') { conf('bookmarksBar', conf('bookmarksBar') === false); sendBm() }
-  else if ((c && k === 'r') || k === 'f5') active().view?.webContents.reload()
+  else if ((c && k === 'r') || k === 'f5') { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.reload() }
   else if (c && k === 'tab') cycle(input.shift ? -1 : 1)
-  else if (input.alt && k === 'arrowleft') active().view?.webContents.navigationHistory.goBack()
-  else if (input.alt && k === 'arrowright') active().view?.webContents.navigationHistory.goForward()
-  else if (input.alt && k === 'home') active().view?.webContents.loadURL(homeUrl()).catch(() => {})
-  else if (c && input.shift && k === 'i') active().view?.webContents.toggleDevTools()
+  else if (input.alt && k === 'arrowleft') { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.navigationHistory.goBack() }
+  else if (input.alt && k === 'arrowright') { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.navigationHistory.goForward() }
+  else if (input.alt && k === 'home') { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.loadURL(homeUrl()).catch(() => {}) }
+  else if (c && input.shift && k === 'i') { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.toggleDevTools() }
   else if (c && k === 'f') toBar('find:open')
   else if (c && k === 'p') printPage()
   else if (c && k === 's') savePage()
@@ -373,7 +373,10 @@ function layout() {
   const q = active()?.q, box = { x: vtabsW, y: topH, width: contentW, height: height - topH }
   q?.view?.setBounds(box)
   q?.view?.setVisible(q.open)
-  for (const t of tabs.values()) if (t !== active() && t !== split && t.q?.run) t.view?.setBounds(box)
+  for (const t of tabs.values()) {
+    if (t !== active() && t !== split && live(t.view)) win.contentView.removeChildView(t.view)
+    if (t !== active() && t !== split && t.q?.run) t.view?.setBounds(box)
+  }
 }
 
 function menu(wc, p) {
@@ -436,6 +439,7 @@ function closeTab(id, record = true) {
   previews.delete(id)
   if (live(tab.q?.view)) { win.contentView.removeChildView(tab.q.view); tab.q.view.webContents.close(); tab.q = null }
   if (tab.view) { block.reset(tab.view.webContents.id); win.contentView.removeChildView(tab.view); tab.view.webContents.close(); tab.view = null }
+  if (id === splitId) splitId = null
   tabs.delete(id)
   persistSession()
   if (!tabs.size) return newTab()
@@ -695,7 +699,7 @@ ipcMain.on('nav:go', (e, text) => {
   t.typed = true; t.url = url; t.view.webContents.loadURL(url).catch(() => {})
 })
 ipcMain.on('bar:height', (e, h) => { barH = Math.max(STRIP, Math.min(h, win.getContentBounds().height)); layout() })
-ipcMain.on('shield:toggle', () => { const t = active(); if (t.incog) return; block.toggle(t.url); block.reset(t.view.webContents.id); t.view.webContents.reload(); sendTabs() })
+ipcMain.on('shield:toggle', () => { const t = active(); if (!t || t.incog || !t.view || t.view.webContents.isDestroyed()) return; block.toggle(t.url); block.reset(t.view.webContents.id); t.view.webContents.reload(); sendTabs() })
 ipcMain.handle('shield:info', e => {
   const t = active()
   if (e.sender !== bar?.webContents || !t) return null
@@ -808,7 +812,7 @@ ipcMain.on('bm:ctx', (e, o = {}) => {
 })
 qh('scam:get', () => scam)
 qh('scam:set', v => { scam = !!v; conf('scamCheck', scam); return scam })
-ipcMain.handle('site:info', async e => { const t = active(); return e.sender === bar.webContents && t.view ? { ...await site.info(t.view.webContents, t.url, t.certErr), scam, ai: ready(), incog: !!t.incog, javascript: prefs.javascriptFor(allConf(), t.url), cookiePolicy: prefs.cookiePolicyFor(allConf(), t.url), reader: !!t.reader, zoom: prefs.zoomFor(allConf(), t.url), permissions: permissions.forHost(t.url) } : null })
+ipcMain.handle('site:info', async e => { const t = active(); return e.sender === bar.webContents && t?.view && !t.view.webContents.isDestroyed() ? { ...await site.info(t.view.webContents, t.url, t.certErr), scam, ai: ready(), incog: !!t.incog, javascript: prefs.javascriptFor(allConf(), t.url), cookiePolicy: prefs.cookiePolicyFor(allConf(), t.url), reader: !!t.reader, zoom: prefs.zoomFor(allConf(), t.url), permissions: permissions.forHost(t.url) } : null })
 ipcMain.handle('site:set-js', async (e, enabled) => {
   const t = active()
   if (e.sender !== bar?.webContents || !t || t.incog) return false
@@ -855,9 +859,9 @@ ipcMain.handle('updater:check', async () => { if (!autoUpdater) return updErr();
 ipcMain.handle('updater:download', async () => { if (!autoUpdater) return updErr(); if (updateReady) return { success: true }; try { await autoUpdater.downloadUpdate(); return { success: true } } catch (e) { console.error('[updater] Download failed:', e); return { error: e.message } } })
 ipcMain.handle('updater:install', () => autoUpdater ? autoUpdater.quitAndInstall() : undefined)
 ipcMain.handle('omni:search', (e, q) => fetch('https://suggestqueries.google.com/complete/search?client=chrome&q=' + encodeURIComponent(q), { signal: AbortSignal.timeout(1500) }).then(r => r.json()).then(j => j[1].slice(0, 5)).catch(() => []))
-ipcMain.on('nav:back', () => active().view.webContents.navigationHistory.goBack())
-ipcMain.on('nav:forward', () => active().view.webContents.navigationHistory.goForward())
-ipcMain.on('nav:reload', () => { const wc = active().view.webContents; wc.isLoading() ? wc.stop() : wc.reload() })
+ipcMain.on('nav:back', () => { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.navigationHistory.goBack() })
+ipcMain.on('nav:forward', () => { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.navigationHistory.goForward() })
+ipcMain.on('nav:reload', () => { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.isLoading() ? wc.stop() : wc.reload() })
 ipcMain.on('side:toggle', () => toggleSide())
 function toggleSide() {
   sidebarOpen = !sidebarOpen
@@ -902,7 +906,7 @@ const toggleSplit = () => {
 }
 
 ipcMain.on('menu', (e, a) => ({
-  new: () => newTab(undefined, false, active()?.incog), home: () => active()?.view?.webContents.loadURL(homeUrl()).catch(() => {}), reopen: reopenClosedTab, incog: () => newIncognito(), settings: () => newTab('qat://settings'), bookmarks: () => newTab('qat://bookmarks'), history: () => newTab('qat://history'), downloads: () => newTab('qat://downloads'), passwords: () => newTab('qat://passwords'), clearData: () => newTab('qat://clear-data'), safety: () => newTab('qat://safety'), tasks: () => newTab('qat://tasks'), bmbar: () => { conf('bookmarksBar', conf('bookmarksBar') === false); sendBm() }, extensions: () => newTab('qat://extensions'), sleep: () => sleepTabs(true), dev: () => active().view?.webContents.toggleDevTools(),
+  new: () => newTab(undefined, false, active()?.incog), home: () => active()?.view?.webContents.loadURL(homeUrl()).catch(() => {}), reopen: reopenClosedTab, incog: () => newIncognito(), settings: () => newTab('qat://settings'), bookmarks: () => newTab('qat://bookmarks'), history: () => newTab('qat://history'), downloads: () => newTab('qat://downloads'), passwords: () => newTab('qat://passwords'), clearData: () => newTab('qat://clear-data'), safety: () => newTab('qat://safety'), tasks: () => newTab('qat://tasks'), bmbar: () => { conf('bookmarksBar', conf('bookmarksBar') === false); sendBm() }, extensions: () => newTab('qat://extensions'), sleep: () => sleepTabs(true), dev: () => { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.toggleDevTools() },
   find: () => toBar('find:open'), reader: toggleReader, print: printPage, save: savePage, source: viewSource, vtabs: toggleVtabs, split: toggleSplit, translate: () => toBar('translate:open'),
   zin: () => zoom(1), zout: () => zoom(-1), zreset: () => zoom(0), full: () => win.setFullScreen(!win.isFullScreen()),
 })[a]?.())
@@ -959,7 +963,7 @@ bh('data:clear', async ({ sinceMs, history: h, cookies, cache, storage, download
   const storages = []
   if (cookies) storages.push('cookies')
   if (storage) storages.push('localstorage', 'indexdb', 'websql', 'serviceworkers', 'cachestorage')
-  if (storages.length) await s.clearStorageData({ storages, ...(sinceMs ? { origin: undefined } : {}) })
+  if (storages.length) await s.clearStorageData({ storages })
   return true
 })
 
@@ -1031,7 +1035,11 @@ app.whenReady().then(async () => {
   })
   installCookiePolicy(session.defaultSession, (d, headers) => /^https:\/\/accounts\.(google|youtube)\.com\//.test(d.url) ? { ...headers, 'User-Agent': NATIVE } : headers) // keep Google sign-in's UA override in the same webRequest listener as cookie policy
   installCookiePolicy(incogSession())
-  const sendDl = () => toBar('downloads:list', downloads.list())
+  const sendDl = () => {
+  const list = downloads.list()
+  toBar('downloads:list', list)
+  for (const t of tabs.values()) if (live(t.view) && t.url.startsWith('qat://downloads')) t.view.webContents.send('downloads:list', list)
+}
   downloads.attach(session.defaultSession, false, sendDl)
   downloads.attach(incogSession(), true, sendDl)
   permissions.attach(session.defaultSession, askPerm)

@@ -32,7 +32,15 @@ module.exports = {
   icon(u, f) { const e = h.get(u); if (e && f && e.f !== f) { e.f = f; save() } },
   list: () => [...h.values()].sort((a, b) => b.v - a.v).map(e => ({ url: e.u, title: e.t, icon: e.f || '', at: e.v, visits: e.n })),
   remove(urls) { for (const u of [].concat(urls)) h.delete(u); save(); flush() },
-  clear() { h.clear(); save(); flush() },
+  clear(sinceMs) {
+    if (sinceMs > 0) {
+      const cutoff = Date.now() - Number(sinceMs)
+      for (const [url, entry] of h) if (entry.v >= cutoff) h.delete(url)
+    } else {
+      h.clear()
+    }
+    save(); flush()
+  },
   prune(days) {
     if (!Number.isFinite(Number(days)) || Number(days) < 1) return 0
     const cutoff = Date.now() - Number(days) * 864e5

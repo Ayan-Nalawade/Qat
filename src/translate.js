@@ -41,6 +41,7 @@ async function translateTexts(texts, targetLang, askFn, readyFn) {
 
 async function translatePage(wc, targetLang = 'English', askFn, readyFn) {
   const texts = await wc.executeJavaScript(`(() => {
+    if (!document.body) return [];
     const skip = new Set(['SCRIPT','STYLE','NOSCRIPT','CODE','PRE','TEXTAREA','INPUT']);
     const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const list = [], out = [];
@@ -68,6 +69,7 @@ async function translatePage(wc, targetLang = 'English', askFn, readyFn) {
     c.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647';
     document.body.appendChild(c);
     const ctx = c.getContext('2d');
+    if (!ctx) return;
     const sand = ['#e6c999','#d4b483','#c29b61','#a88454'];
     const particles = [];
 
@@ -92,7 +94,7 @@ async function translatePage(wc, targetLang = 'English', askFn, readyFn) {
       p.style.transition = 'opacity 280ms ease, transform 280ms ease';
       p.style.opacity = '0.25';
       p.style.transform = 'translateX(6px)';
-      node.nodeValue = text.replace(text.trim(), tr[idx]);
+      node.nodeValue = text.replace(text.trim(), () => tr[idx]);
       requestAnimationFrame(() => {
         p.style.opacity = '1';
         p.style.transform = 'translateX(0)';

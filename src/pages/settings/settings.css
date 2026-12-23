@@ -1,33 +1,35 @@
 /* flat like the sidebar: one surface, plain rows, hairlines between them. colours are the sidebar's */
 :root {
   --bg: #1b1c1f; --side: #161719; --fg: #e8eaed; --dim: rgba(232,234,237,.55); --faint: rgba(255,255,255,.07); --faint2: rgba(255,255,255,.12); --hr: rgba(255,255,255,.07);
-  --on: #4fc49b; --red: #ff6b6b; --inv: #121316;
+  --on: #4fc49b; --red: #ff6b6b; --inv: #121316; --card: rgba(255,255,255,.035);
   --text: var(--fg); --border: var(--hr); --hover: var(--faint); --surface: var(--bg); --glass: var(--faint); --glass-hi: var(--faint2); --accent: var(--on);
 }
 @media (prefers-color-scheme: light) {
-  :root { --bg: #fbfbfc; --side: #f2f3f5; --fg: #16181d; --dim: rgba(22,24,29,.55); --faint: rgba(0,0,0,.05); --faint2: rgba(0,0,0,.09); --hr: rgba(0,0,0,.08); --on: #1f8f6c; --red: #d93a3e; --inv: #fff; }
+  :root { --bg: #fbfbfc; --side: #f2f3f5; --fg: #16181d; --dim: rgba(22,24,29,.55); --faint: rgba(0,0,0,.05); --faint2: rgba(0,0,0,.09); --hr: rgba(0,0,0,.08); --on: #1f8f6c; --red: #d93a3e; --inv: #fff; --card: rgba(255,255,255,.85); }
 }
 html { height: auto; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(127,127,127,.35) transparent; }
-body { height: auto; overflow: visible; display: flex; min-height: 100vh; background: var(--bg); color: var(--fg); user-select: text; }
+body { height: auto; overflow: visible; display: flex; min-height: 100vh; background: radial-gradient(circle at 22% 0%, rgba(79,196,155,.07), transparent 42%), radial-gradient(circle at 85% 12%, rgba(74,125,252,.07), transparent 42%), var(--bg); color: var(--fg); user-select: text; }
 
-nav { position: sticky; top: 0; height: 100vh; width: 200px; flex: none; padding: 10px 8px; background: var(--side); border-right: 1px solid var(--hr); display: flex; flex-direction: column; gap: 1px; }
+nav { position: sticky; top: 0; height: 100vh; width: 224px; flex: none; padding: 18px 12px; background: var(--side); border-right: 1px solid var(--hr); display: flex; flex-direction: column; gap: 3px; }
 .brand { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px; margin-bottom: 6px; font-weight: 600; }
 .brand img { width: 18px; height: 18px; border-radius: 5px; }
 nav a { display: flex; align-items: center; height: 30px; padding: 0 8px; border-radius: 7px; color: var(--dim); text-decoration: none; }
 nav a:hover { color: var(--fg); background: var(--faint); }
-nav a.on { color: var(--fg); background: var(--faint2); }
+nav a.on { color: var(--fg); background: var(--faint2); box-shadow: inset 0 0 0 1px var(--hr); font-weight: 500; }
 nav kbd { margin-left: auto; font: inherit; font-size: 11px; opacity: .6; }
 
-main { flex: 1; min-width: 0; max-width: 680px; padding: 22px 40px 80px; }
-main > h2 { margin: 6px 0 18px; font-size: 18px; font-weight: 600; }
+main { flex: 1; min-width: 0; max-width: 780px; margin: 0 auto; padding: 36px 40px 88px; }
+main > h2 { margin: 0 0 22px; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
 
+.box { background: var(--card); border: 1px solid var(--hr); border-radius: 14px; padding: 6px 18px; box-shadow: 0 6px 24px rgba(0,0,0,.14); }
 .box + .box, .bar + .box, .note + .box, #list > .box + .box { margin-top: 26px; }
-.hd { display: flex; align-items: center; gap: 10px; padding-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--dim); }
+.hd { display: flex; align-items: center; gap: 10px; padding: 12px 0 10px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
 .hd.over { color: var(--fg); }
 .hd.over::after { content: ''; flex: 1; height: 2px; border-radius: 1px; background: var(--accent, var(--fg)); opacity: .55; } /* dragging onto a folder header: show where it lands */
 .hd .pill { margin-left: auto; height: 22px; padding: 0 8px; font-weight: 400; opacity: 0; transition: opacity .12s; }
 .hd:hover .pill, .hd .pill:focus-visible { opacity: 1; } /* the delete button only shows on hover, so a folder row stays quiet */
-.item { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 9px 0; border-top: 1px solid var(--hr); line-height: 18px; }
+.item { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 11px 0; border-top: 1px solid var(--hr); line-height: 18px; }
+.item:first-child, .hd + .item { border-top: 0; }
 .item > svg { width: 16px; height: 16px; color: var(--dim); }
 .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .txt b { font-weight: 400; }
@@ -38,10 +40,10 @@ main > h2 { margin: 6px 0 18px; font-size: 18px; font-weight: 600; }
 .note:empty { display: none; }
 .bad, .note.bad { color: var(--red); }
 
-.sw { appearance: none; flex: none; width: 30px; height: 18px; border-radius: 9px; background: var(--faint2); position: relative; transition: background .15s; margin: 0; }
-.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--dim); transition: transform .15s; }
+.sw { appearance: none; flex: none; width: 36px; height: 20px; border-radius: 10px; background: var(--faint2); position: relative; transition: background .15s; margin: 0; cursor: pointer; }
+.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--dim); box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .15s, background .15s; }
 .sw:checked { background: var(--on); }
-.sw:checked::after { transform: translateX(12px); background: #fff; }
+.sw:checked::after { transform: translateX(16px); background: #fff; }
 .sw:disabled { opacity: .5; }
 
 .prov { border-top: 1px solid var(--hr); }
@@ -68,8 +70,8 @@ select.ctl { appearance: none; padding-right: 28px; background-image: url("data:
 .pill:hover { background: var(--faint2); filter: brightness(1.25); }
 .pill.primary { background: var(--fg); color: var(--inv); }
 .pill.danger { color: var(--red); }
-.item .pill { height: 26px; padding: 0 10px; background: none; color: var(--dim); }
-.item .pill:hover { background: var(--faint); color: var(--fg); filter: none; }
+.item .pill { height: 30px; padding: 0 14px; background: var(--faint2); border: 1px solid var(--hr); color: var(--fg); border-radius: 8px; cursor: pointer; }
+.item .pill:hover { background: var(--faint); color: var(--fg); filter: brightness(1.1); }
 .item .pill.danger { color: var(--red); background: var(--faint); }
 .link { white-space: nowrap; cursor: pointer; align-self: center; color: var(--dim); }
 .link:hover { color: var(--fg); }

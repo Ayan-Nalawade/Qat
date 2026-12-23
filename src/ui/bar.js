@@ -24,7 +24,7 @@ const tabEls = new Map()
 let lastState = ''
 function render() {
   document.body.classList.toggle('vtabs', !!state.verticalTabs)
-  const visTabs = state.activeWorkspace ? state.tabs.filter(t => !t.workspace || t.workspace === state.activeWorkspace) : state.tabs
+  const visTabs = state.activeWorkspace ? state.tabs.filter(t => !t.workspaceId || t.workspaceId === state.activeWorkspace) : state.tabs
   const cur = visTabs.find(t => t.id === state.activeId) || state.tabs.find(t => t.id === state.activeId) || state.tabs[0] || { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, shield: false, blocked: 0, zoom: 100 }
   let moved = false
   visTabs.forEach((t, i) => { // rebuild tabs only on change; full rebuilds restart spinners and refetch favicons
@@ -156,7 +156,7 @@ function bmBtn(b) {
   el.append(ico(b), mk('span', '', b.items ? b.name : b.title))
   el._b = b
   el.title = b.items ? b.name : b.title + '\n' + b.url
-  el.onmousedown = e => e.button === 1 && (e.preventDefault(), open(b.url || '', e))
+  el.onmousedown = e => { if (e.button === 1 && b.url) { e.preventDefault(); open(b.url, e) } }
   el.oncontextmenu = e => { e.preventDefault(); qat.bm.ctx(b.items ? { name: b.name, folder: b.folder } : { url: b.url, folder: b.folder }) }
   el.onpointerdown = e => {
     if (e.button !== 0) return

@@ -7,13 +7,15 @@ if (location.protocol === 'qat:') contextBridge.exposeInMainWorld('qat', {
   profiles: call('chrome:profiles'), reset: call('app:reset'),
   updater: { check: call('updater:check'), download: call('updater:download'), install: call('updater:install') },
   hist: { list: call('hist:list'), remove: call('hist:remove'), clear: call('hist:clear') },
-  bm: { list: call('bm:list'), remove: call('bm:remove'), import: call('bm:import'), createFolder: call('bm:create-folder'), move: call('bm:move'), reorder: call('bm:reorder'), removeFolder: call('bm:remove-folder') },
+  bm: { list: call('bm:list'), remove: call('bm:remove'), import: call('bm:import'), createFolder: call('bm:create-folder'), move: call('bm:move'), reorder: call('bm:reorder'), reorderFolder: call('bm:reorder-folder'), removeFolder: call('bm:remove-folder') },
   ext: { list: call('ext:list'), toggle: call('ext:toggle'), remove: call('ext:remove'), import: call('ext:import'), load: call('ext:load'), open: call('ext:open') },
   dl: { list: call('dl:list'), pause: call('dl:pause'), resume: call('dl:resume'), cancel: call('dl:cancel'), open: call('dl:open'), show: call('dl:show'), clear: call('dl:clear') },
   pw: { list: call('pw:list'), save: call('pw:save'), remove: call('pw:remove'), generate: call('pw:generate'), export: call('pw:export'), clear: call('pw:clear') },
   data: { clear: call('data:clear') },
   perm: { forHost: call('perm:for-host'), set: call('perm:set') },
   ws: { switch: send('ws:switch'), create: call('ws:create'), delete: call('ws:delete'), moveTab: send('tab:workspace') },
+  settings: { get: call('settings:get'), set: call('settings:set') },
+  on: (ch, cb) => ipcRenderer.on(ch, (e, ...a) => cb(...a)),
 })
 if (/^https?:$/.test(location.protocol)) {
   const fill = async form => {

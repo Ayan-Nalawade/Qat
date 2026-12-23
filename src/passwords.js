@@ -36,7 +36,16 @@ function list() {
 }
 
 function save({ origin, username, password }) {
-  const norm = new URL(origin).origin;
+  let norm;
+  try {
+    norm = new URL(origin).origin;
+  } catch {
+    try {
+      norm = new URL('https://' + origin).origin;
+    } catch {
+      return list();
+    }
+  }
   const entries = load();
   const existing = entries.find(e => e.origin === norm && e.username === username);
   const updatedAt = Date.now();
