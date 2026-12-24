@@ -3,55 +3,53 @@
 </p>
 
 <p align="center">
-  Qat is a lightweight browser based on Chromium with an glass toolbar, AD Blocker and AI Assistant that can perform tasks for you.
+  Qat is a lightweight Chromium browser with a liquid-glass toolbar, built-in ad and malware protection, productivity tools, and an AI assistant that can interact with web pages.
 </p>
 
 <br>
 
-Qat is built using Electron, however, it is using the castLabs build so that Netflix and other DRM video can be played. I created Qat as I wanted a lightweight browser with an assistant that would interact with the website rather than just talk.
-
-Qat is mostly developed and tested on windows.
+Qat is built on castLabs Electron so DRM video (like Netflix) plays out of the box. It is mainly developed and tested on Windows.
 
 <br>
 
 ## Features
 
-- Tabs with 3 minute timeout to save RAM. RAM usage shown in the toolbar.
-- Glass toolbar that will adapt to the colour theme of the web page.
-- Autocomplete in the address bar from history, bookmarks and google suggestions.
-- Bookmarks. (Ctrl+D or star button). Bookmarks bar and Bookmark folders. Can import bookmarks from chrome.
-- View your history (qat://history). (Ctrl+H). Can search through history. Remove single items or clear all.
-- Chrome extensions. Can import from chrome, or load unpacked. Buttons are pinned to the toolbar.
-- Automatic updates from GitHub releases, with a manual check under Settings.
-- Zoom, full screen, devtools and other standard shortcuts.
+### Tabs, Navigation & UI
+- **Tab Management & Session Restore:** Automatic tab sleeping (configurable timeout) to save RAM, live RAM indicator in the toolbar, tab pinning, muting, tab groups, duplicate tab, move to new window, reopen closed tabs (`Ctrl+Shift+T`), and automatic session save/restore.
+- **Split View, Vertical Tabs & Workspaces:** Side-by-side split view with adjustable divider, collapsible vertical tabs sidebar, and separate workspaces to organize tabs.
+- **Glass Toolbar:** Adapts its light/dark tone to the active page.
+- **Smart Omnibox:** Autocomplete from history, bookmarks, Google suggestions, and `tab:` prefix switching across open tabs.
+- **Incognito Mode:** Dedicated `--incognito` window with in-memory session isolation, Incognito indicator badge, and `qat://incognito` landing page.
 
-### Ad Blocking
+### Security, Privacy & Malware Protection
+- **Ad & Tracker Blocking:** Powered by Ghostery's adblocker engine with EasyList and optional Deep Scan DNS/filter lists, toggleable per site from the shield button.
+- **Offline Scam & Malware Classifier:** Built-in URL character-ngram + 23-feature page/TLS classifier (`scam-model.js`) that runs locally with zero lag and no API key required, or optionally via your AI provider.
+- **Static Download Malware Scanner:** Scans downloaded executables and scripts (`pe-scanner.js`) by reading raw bytes only (never executing files) using PE header/entropy/API checks and MalwareBazaar SHA-256 lookups. Blocks opening dangerous or still-scanning files.
+- **Anti-Fingerprinting & Cookie Banner Blocking:** Randomizes canvas, WebGL/WebGL2, audio, and hardware properties per session, and auto-hides/rejects cookie consent popups.
+- **Force HTTPS & Cookie Policy:** Upgrades known non-local HTTP hosts to HTTPS and supports per-site third-party cookie blocking.
+- **Site Info & Permissions UI:** View TLS/certificate details (opens in Windows Certificate Viewer), page performance stats, delete cookies for the current site, and manage per-site permissions (camera, microphone, notifications, geolocation, etc.).
 
-- Ad and tracking blockers using the Ghostery engine and EasyList. Can be toggled for each website. (Shield).
-- Advanced scanning. Larger filter lists and DNS host lists are used to block tricky ads and tracking.
-
-### Site Info / Scam Detection
-
-- Click the icon next to the address bar to view connection info, certificate (Opens in windows certificiate viewer), and some nerdy stats.
-- Delete the current website's cookies from the same popup.
-- Scam detection can be enabled. When visiting websites that Qat does not know, it will ask your ai model if the page looks like a phishing attempt, fake shop, fake download etc.
-- Large well-known sites such as Google, Gmail, YouTube, Reddit, GitHub etc will be trusted automatically. No AI call will happen. However, only videos will be checked on YouTube and will be checked individually.
-- If the icon turns red with a '!', then the site looks a little suspicious. If the icon turns red then it is likely a scam.
+### Productivity & Data
+- **Bookmarks & Sync:** Star popup (`Ctrl+D`) with folder picker and "+ New folder", drag-and-drop bookmark/folder reordering, right-click menu, Chrome import, Netscape HTML import/export, and optional private GitHub Gist sync.
+- **Download Manager:** Live progress, pause/resume/cancel, open/show in folder, and malware scan verdicts (`qat://downloads` or toolbar popup).
+- **Built-in Password Manager & Autofill:** Encrypted local credential storage via OS keychain (`safeStorage`), save prompts on login, autofill, password generator, and CSV export (`qat://passwords`).
+- **Page Translation & Reader Mode:** Built-in page translation with a sand-wind animation and one-click restore, plus distraction-free Reader Mode.
+- **Page Tools:** Find in page (`Ctrl+F`), print (`Ctrl+P`), save page (`Ctrl+S`), view source (`Ctrl+U`), and Task Manager (`qat://tasks`).
+- **Clear Browsing Data:** Erase history (with time range), cookies, cache, site storage, downloads, passwords, and permissions (`qat://clear-data`).
+- **Chrome Extensions:** Import from Chrome or load unpacked extensions, with up to 4 pinned to the toolbar.
+- **Auto-Updater:** Automatically checks GitHub Releases on startup and every 4 hours, with a manual check in Settings.
 
 ### AI Assistant
-
-- Chat with the sidebar using NVIDIA NIM, OpenRouter, OpenAI or any other OpenAI compatible service. (Ollama, LM Studio, your own server).
-- Use browser mode. Can view pages, read pages, click, type, scroll and switch tabs. Cursor appears on screen to show you what the AI is doing. Stop button.
-- Can search google in the background and read pages.
-- Upload Images, PDFs, Text and Code Files.
-- Slash commands. (/new, /retry, /model, /translate). Just type '/' to see all the commands.
-- Quick Ask. (Ctrl+Space). Small popup asking a question. Each tab will have its own Quick ask.
+- Chat in the sidebar using NVIDIA NIM, OpenRouter, OpenAI, or any OpenAI-compatible endpoint (Ollama, LM Studio, custom servers).
+- **Browser Agent Mode:** View, read, click, type, scroll, drag, search Google, and switch tabs with an on-page cursor.
+- **Attachments & Slash Commands:** Upload images, PDFs, text, and code files, or use `/new`, `/retry`, `/model`, `/translate`.
+- **Quick Ask (`Ctrl+Space`):** Per-tab floating AI popup.
 
 <br>
 
 ## Getting Started
 
-NodeJS 20 or higher and git.
+Requires Node.js 20+ and Git.
 
 ```bash
 git clone https://github.com/Ayan-Nalawade/Qat.git
@@ -60,22 +58,26 @@ npm install
 npm start
 ```
 
-npm install will install the castlabs electron build from github. This may take a while.
+`npm install` downloads the castLabs Electron binary from GitHub, which may take a moment.
+
+### Building & Testing
+- Run tests: `npm test`
+- Build Windows installer & portable exe: `npm run dist` (or double-click `build.bat`)
 
 <br>
 
 ## Setting up AI
 
-Go to the menu and select Settings (Or qat://settings). Select a provider.
+Open Settings (`qat://settings`) and choose a provider:
 
 | Provider | Key needed |
 | --- | --- |
 | NVIDIA NIM | Free API Key from build.nvidia.com |
 | OpenRouter | API Key from openrouter.ai |
 | OpenAI | API Key from platform.openai.com |
-| Custom / Ollama | Base URL of an OpenAI compatible server. (e.g. http://localhost:11434/v1) |
+| Custom / Ollama | Base URL of an OpenAI-compatible server (e.g. `http://localhost:11434/v1`) |
 
-Your keys will be encrypted using your OS keychain (Electron SafeStorage). They will not leave your machine except to go to the provider. The scam detection will use the same model as the chat.
+API keys and saved passwords are encrypted locally using your OS keychain (Electron `safeStorage`).
 
 <br>
 
@@ -83,33 +85,37 @@ Your keys will be encrypted using your OS keychain (Electron SafeStorage). They 
 
 | Shortcut | Command |
 | --- | --- |
-| Ctrl+Space | Quick Ask (Current Tab) |
-| Ctrl+T / Ctrl+W | New Tab / Close Tab |
-| Ctrl+Tab / Ctrl+Shift+Tab | Next Tab / Previous Tab |
-| Ctrl+L | Go to address bar. |
-| Ctrl+D | Add Bookmark |
-| Ctrl+Shift+B | Toggle Bookmark Bar |
-| Ctrl+H | View History |
-| Ctrl+R / F5 | Refresh |
-| Alt+Left / Alt+Right | Go back / Go forward |
-| Ctrl+Plus / Minus / 0 | Zoom in / Zoom out / Reset Zoom |
-| F11 | Fullscreen |
-| Ctrl+Shift+I | Devtools |
+| `Ctrl+Space` | Quick Ask (Current Tab) |
+| `Ctrl+T` / `Ctrl+W` | New Tab / Close Tab |
+| `Ctrl+Shift+T` | Reopen Closed Tab |
+| `Ctrl+Shift+N` | New Incognito Window |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next Tab / Previous Tab |
+| `Ctrl+L` | Focus Address Bar |
+| `Ctrl+D` | Bookmark Tab |
+| `Ctrl+Shift+B` | Toggle Bookmarks Bar |
+| `Ctrl+H` / `Ctrl+J` | History / Downloads |
+| `Ctrl+Shift+Delete` | Clear Browsing Data |
+| `Ctrl+F` | Find in Page |
+| `Ctrl+P` / `Ctrl+S` | Print / Save Page |
+| `Ctrl+R` / `F5` | Reload |
+| `Alt+Left` / `Alt+Right` | Back / Forward |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom In / Out / Reset |
+| `F11` | Fullscreen |
+| `Ctrl+Shift+I` | Developer Tools |
 
 <br>
 
 ## Internal Pages
 
-- qat://settings - Configure AI, Ad Blocking, Scam Detection, Updates and Reset.
-- qat://history
-- qat://bookmarks
-- qat://extensions
-
-<br>
-
-## Storage
-
-All data is stored locally inside the Electron User Data folder (%APPDATA%\qat). Settings, History, Bookmarks, Extensions and Scam Detection are all stored here. Nothing is synced. All data can be deleted under Settings > Reset.
+- `qat://settings` : Configure AI, privacy, ad blocking, scam check, vertical tabs, updates, and reset.
+- `qat://history` : Search, delete, prune, or export browsing history.
+- `qat://downloads` : Manage downloads and view static malware scan results.
+- `qat://passwords` : View, add, generate, copy, or export saved logins.
+- `qat://clear-data` : Clear browsing data by category and time range.
+- `qat://bookmarks` : Organize bookmarks, folders, Chrome imports, and Netscape HTML import/export.
+- `qat://extensions` : Manage, import, or load unpacked Chrome extensions.
+- `qat://safety` : View cached site safety verdicts.
+- `qat://tasks` : View per-process CPU and memory usage.
 
 <br>
 
@@ -117,20 +123,29 @@ All data is stored locally inside the Electron User Data folder (%APPDATA%\qat).
 
 ```
 src/
-  main.js - Creates window, Tabs, Shortcuts, Menus and connects everything.
-  ai.js - Providers, Keys and Chat Streaming.
-  agent.js - Tools for AI Assistant. (View, Click, Type, Search etc).
-  site.js - Site Info Popup and Scam Detection.
-  block.js - Ad Blocking.
-  history.js, bookmarks.js, extensions.js
-  ui/ - Toolbar, Sidebar Chat, Quick Ask and Glass Shader.
-  pages/ - qat://settings, History, Bookmarks, Extensions.
+  main.js             Window, tabs, split view, shortcuts, IPC, and auto-updater
+  ai.js, agent.js     AI provider config, streaming chat, and browser automation tools
+  site.js             Site info popup, TLS inspection, and scam scan orchestration
+  scam-model.js       Offline URL n-gram + page/TLS scam & malware classifier
+  pe-scanner.js       Static PE binary & script malware scanner
+  block.js            Ghostery adblocker + filter list worker
+  privacy.js          Anti-fingerprinting and cookie-banner blocking
+  cookie-policy.js    Per-site third-party cookie filtering
+  permissions.js      Site permission prompts and persistence
+  downloads.js        Download manager + static scan integration
+  passwords.js        Encrypted credential store
+  translate.js        Page translation with sand-wind particle effect
+  reader.js           Article extraction and reader view HTML
+  bookmarks.js, bookmark-io.js, history.js, extensions.js, gist.js
+  tab-state.js, session-store.js, navigation.js, browser-settings.js
+  ui/                 Toolbar, vertical tabs, sidebar chat, quick ask, and glass shader
+  pages/              Internal qat:// pages
+test/                 Automated unit and contract tests
 ```
 
 <br>
 
-## Issues
+## Notes
 
-- Mainly developed for Windows. Should work on macOS and Linux but some parts (Certificate Viewer) are only available on windows.
-- Some websites may still act differently to Chrome.
-- AI can make mistakes, including scam detection. Do not assume it will always say it looks okay.
+- Mainly developed and tested on Windows (some features like the native Certificate Viewer are Windows-specific).
+- Automated scam and malware checks reduce risk but are not a guarantee; always use caution with untrusted sites and downloads.
