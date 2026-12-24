@@ -70,7 +70,7 @@ select.ctl { appearance: none; padding-right: 28px; background-image: url("data:
 .pill:hover { background: var(--faint2); filter: brightness(1.25); }
 .pill.primary { background: var(--fg); color: var(--inv); }
 .pill.danger { color: var(--red); }
-.item .pill { height: 30px; padding: 0 14px; background: var(--faint2); border: 1px solid var(--hr); color: var(--fg); border-radius: 8px; cursor: pointer; }
+.item .pill { height: 30px; min-width: 68px; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; background: var(--faint2); border: 1px solid var(--hr); color: var(--fg); border-radius: 8px; cursor: pointer; }
 .item .pill:hover { background: var(--faint); color: var(--fg); filter: brightness(1.1); }
 .item .pill.danger { color: var(--red); background: var(--faint); }
 .link { white-space: nowrap; cursor: pointer; align-self: center; color: var(--dim); }

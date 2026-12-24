@@ -21,16 +21,16 @@ const known = h => KNOWN.has(getDomain(h, { allowPrivateDomains: true }) || h) &
 
 const hostOf = u => { try { return new URL(u).hostname } catch { return '' } }
 // only youtube videos get per-url verdicts on big sites
-const video = u => { const x = new URL(u); return /(^|\.)youtube\.com$/.test(x.hostname) && /^\/(watch|shorts\/|live\/)/.test(x.pathname) }
-const keyOf = u => video(u) ? hostOf(u) + new URL(u).pathname + new URL(u).search : hostOf(u)
-for (const k of seen.keys()) if (known(k.split('/')[0]) && !video('https://' + k)) seen.delete(k)
-const forget = u => { const k = keyOf(u); seen.delete(k); failed.delete(k); save() }
+const video = u => { try { const x = new URL(u); return /(^|\.)youtube\.com$/.test(x.hostname) && /^\/(watch|shorts\/|live\/)/.test(x.pathname) } catch { return false } }
+const keyOf = u => { try { const x = new URL(u); return video(u) ? x.hostname + x.pathname + x.search : x.hostname } catch { return '' } }
+for (const k of seen.keys()) if (!k || (known(k.split('/')[0]) && !video('https://' + k))) seen.delete(k)
+const forget = u => { const k = keyOf(u); if (!k) return; seen.delete(k); failed.delete(k); save() }
 const sec = (url, certErr) => certErr ? 'bad' : /^https:/.test(url) ? 'ok' : /^http:/.test(url) ? (local(hostOf(url)) ? 'local' : 'http') : /^qat:/.test(url) ? 'qat' : 'other'
 
 function handshake(host, port) {
   return new Promise((ok, no) => {
-    const t = performance.now()
-    const s = tls.connect({ host, port, servername: host, ALPNProtocols: ['h2', 'http/1.1'], rejectUnauthorized: false, timeout: 8000 }, () => {
+    const t = performance.now(), h = host.replace(/^\[|\]$/g, '')
+    const s = tls.connect({ host: h, port, servername: h, ALPNProtocols: ['h2', 'http/1.1'], rejectUnauthorized: false, timeout: 8000 }, () => {
       try { // an unparsable cert throws here, which would otherwise kill the main process
         const ms = Math.round(performance.now() - t), chain = []
         // getPeerCertificate(true) must run before getPeerX509Certificate(), else the chain comes back empty
@@ -39,7 +39,7 @@ function handshake(host, port) {
         const k = c.publicKey.asymmetricKeyDetails || {}, cn = s => s.match(/CN=([^\n]+)/)?.[1] || s.match(/O=([^\n]+)/)?.[1] || s.split('\n')[0]
         raw.set(host, c.raw)
         ok({
-          cert: { subject: cn(c.subject), org: c.subject.match(/O=([^\n]+)/)?.[1] || '', issuer: cn(c.issuer), issuerOrg: c.issuer.match(/O=([^\n]+)/)?.[1] || '', from: c.validFromDate?.getTime() ?? null, to: c.validToDate?.getTime() ?? null, serial: c.serialNumber, sha256: c.fingerprint256, names: (c.subjectAltName || '').split(', ').length, key: (c.publicKey.asymmetricKeyType || 'unknown').toUpperCase() + (k.modulusLength ? ' ' + k.modulusLength + ' bit' : k.namedCurve ? ' ' + k.namedCurve : ''), sig: c.signatureAlgorithm, chain },
+          cert: { subject: cn(c.subject), org: c.subject.match(/O=([^\n]+)/)?.[1] || '', issuer: cn(c.issuer), issuerOrg: c.issuer.match(/O=([^\n]+)/)?.[1] || '', from: c.validFromDate?.getTime() ?? null, to: c.validToDate?.getTime() ?? null, serial: c.serialNumber, sha256: c.fingerprint256, names: c.subjectAltName ? c.subjectAltName.split(', ').length : 0, key: (c.publicKey.asymmetricKeyType || 'unknown').toUpperCase() + (k.modulusLength ? ' ' + k.modulusLength + ' bit' : k.namedCurve ? ' ' + k.namedCurve : ''), sig: c.signatureAlgorithm, chain },
           tls: { version: s.getProtocol(), cipher: s.getCipher().standardName, group: s.getEphemeralKeyInfo()?.name || '', alpn: s.alpnProtocol || 'http/1.1', ip: s.remoteAddress, ms },
         })
       } catch (e) { no(e) } finally { s.end() }
@@ -57,7 +57,9 @@ const ownsCookie = (host, domain) => { const d = cookieDomain(domain); return !!
 const cookiesOf = (session, host) => session.cookies.get({}).then(all => all.filter(c => ownsCookie(host, c.domain)), () => [])
 
 async function info(wc, url, certErr) {
-  const u = new URL(url), out = { url, host: u.hostname, sec: sec(url, certErr), certErr, risk: risk(url) }
+  let u
+  try { u = new URL(url) } catch { return { url, host: '', sec: sec(url, certErr), certErr, risk: null } }
+  const out = { url, host: u.hostname, sec: sec(url, certErr), certErr, risk: risk(url) }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return out
   const [h, page, cookies] = await Promise.all([
     u.protocol === 'https:' ? handshake(u.hostname, +u.port || 443).catch(e => ({ err: e.message })) : null,
@@ -104,7 +106,7 @@ Decide fast: don't think it through at length, a quick judgement is what's wante
 
 async function scan(wc, url, ask, done) {
   const h = hostOf(url), k = keyOf(url)
-  if (risk(url) || pending.has(k)) return
+  if (!h || !/^https?:/.test(url) || local(h) || risk(url) || pending.has(k)) return
   const p = { stage: 'Reading the page and its certificate', at: Date.now(), model: ask.model() }
   let tick = 0
   const tail = t => { t = t.replace(/\s+/g, ' ').trim(); return t.length > 150 ? '...' + t.slice(-150).replace(/^\S*\s/, '') : t }
@@ -112,7 +114,7 @@ async function scan(wc, url, ask, done) {
   p.job = (async () => {
     const [page, tlsInfo] = await Promise.all([wc.mainFrame.executeJavaScript(`({ title: document.title, desc: document.querySelector('meta[name=description]')?.content || '', text: (document.body?.innerText || '').replace(/\\s+/g, ' ').slice(0, 1500), password: !!document.querySelector('input[type=password]'), card: !!document.querySelector('input[autocomplete^=cc-], input[name*=card i], input[name*=cvv i]'), forms: [...document.forms].map(f => { try { return new URL(f.action).hostname } catch { return '' } }).filter(x => x && x !== location.hostname).slice(0, 5), execLinks: [...document.links].filter(a => /\\.(exe|msi|bat|cmd|ps1|vbs|scr|hta|apk)(\\?|$)/i.test(a.href)).length, links: [...new Set([...document.links].map(a => a.hostname))].length })`),
       /^https:/.test(url) ? handshake(h, +new URL(url).port || 443).catch(() => null) : null])
-    const age = tlsInfo && Math.round((Date.now() - tlsInfo.cert.from) / DAY)
+    const age = tlsInfo?.cert?.from != null ? Math.round((Date.now() - tlsInfo.cert.from) / DAY) : null
     const facts = { url, host: h, punycode: /(^|\.)xn--/.test(h), ipHost: /^[\d.]+$/.test(h), https: /^https:/.test(url), certIssuer: tlsInfo?.cert.issuerOrg, certAgeDays: age, wellKnown: known(h), ...page }
     step('stage', 'Asking ' + p.model)
     let thought = '', said = ''

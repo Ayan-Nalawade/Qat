@@ -114,8 +114,8 @@ qat.on('glass:frame', f => {
   const l = s / (f.data.length / 4) / 255, t = document.body.dataset.tone
   goal = l > .58 ? 1 : l < .42 ? 0 : +(t === 'light')
   if (document.body.dataset.lock) goal = +(document.body.dataset.lock === 'light') // quick ask's bar is always dark, like the takeover one
+  if (!gl) { document.body.dataset.tone = 'dark'; return }
   document.body.dataset.tone = goal ? 'light' : 'dark'
-  if (!gl) return
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, f.width, f.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, f.data)
   gl.generateMipmap(gl.TEXTURE_2D)
   want()

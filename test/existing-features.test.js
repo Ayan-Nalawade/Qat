@@ -11,7 +11,7 @@ test('existing menu shortcuts remain wired', () => {
   assert.match(main, /k === '0'\) zoom\(0\)/)
   assert.match(main, /incog: \(\) => newIncognito\(\)/)
   assert.match(main, /dev: \(\) => .*toggleDevTools\(\)/)
-  assert.match(main, /full: \(\) => win\.setFullScreen/)
+  assert.match(main, /full: \(\) => .*setFullScreen/)
   assert.match(main, /bmbar: \(\)/)
   assert.match(bar, /data-a="incog"/)
   assert.match(bar, /data-a="bmbar"/)

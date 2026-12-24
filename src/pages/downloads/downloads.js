@@ -9,7 +9,7 @@ function draw() {
   const box = el('div', 'box')
   for (const d of items) {
     const row = el('div', 'item'), txt = el('div', 'txt'), acts = el('div', 'dl-acts')
-    const pct = d.total > 0 ? Math.min(100, Math.round(d.received / d.total * 100)) : 0
+    const pct = d.totalBytes > 0 ? Math.min(100, Math.round(d.receivedBytes / d.totalBytes * 100)) : 0
     const meta = el('div', 'dl-meta')
     if (d.state === 'progressing' || d.state === 'paused') {
       const bar = el('div', 'dl-bar'), fill = el('i')
@@ -17,7 +17,7 @@ function draw() {
       bar.append(fill)
       meta.append(bar)
     }
-    const bytes = d.total > 0 ? `${fmt(d.received)} / ${fmt(d.total)}` : fmt(d.received)
+    const bytes = d.totalBytes > 0 ? `${fmt(d.receivedBytes)} / ${fmt(d.totalBytes)}` : fmt(d.receivedBytes)
     meta.append(el('span', '', `${d.state || 'unknown'} · ${bytes}` + (d.scan?.reason ? ` · ${d.scan.reason}` : '')))
     txt.append(el('b', 'url', d.filename || 'download'), el('small', 'url', d.url || ''), meta)
 
@@ -25,7 +25,7 @@ function draw() {
     if (d.state === 'progressing') acts.append(btn('Pause', () => qat.dl.pause(d.id)), btn('Cancel', () => qat.dl.cancel(d.id), 'pill danger'))
     else if (d.state === 'paused') acts.append(btn('Resume', () => qat.dl.resume(d.id)), btn('Cancel', () => qat.dl.cancel(d.id), 'pill danger'))
     else if (d.state === 'completed') {
-      if (d.scan?.level !== 'dangerous') acts.append(btn('Open', () => qat.dl.open(d.id)))
+      if (d.scan?.level !== 'dangerous' && d.scan?.level !== 'scanning') acts.append(btn('Open', () => qat.dl.open(d.id)))
       acts.append(btn('Show in folder', () => qat.dl.show(d.id)))
     }
     row.append(txt, acts)

@@ -140,7 +140,7 @@ const OVERLAY = `(() => {
   }
 })()`
 
-const keyCode = k => ({ arrowup: 'Up', arrowdown: 'Down', arrowleft: 'Left', arrowright: 'Right', esc: 'Escape', return: 'Enter', ' ': 'Space', space: 'Space', del: 'Delete', ctrl: 'Control', cmd: 'Meta' })[k.toLowerCase()] || (k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1))
+const keyCode = k => !k ? '' : ({ arrowup: 'Up', arrowdown: 'Down', arrowleft: 'Left', arrowright: 'Right', esc: 'Escape', return: 'Enter', ' ': 'Space', space: 'Space', del: 'Delete', ctrl: 'Control', cmd: 'Meta' })[k.toLowerCase()] || (k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1))
 const MODS = { control: 'control', ctrl: 'control', shift: 'shift', alt: 'alt', meta: 'meta', cmd: 'meta' }
 
 const ING = { Click: 'Clicking', 'Double click': 'Double clicking', 'Right click': 'Right clicking', Choosing: 'Choosing in', Grab: 'Dragging', Drop: 'Dropping on' }
@@ -182,6 +182,7 @@ function tools(b, signal, quick) {
   const mouse = (type, x, y, extra = {}) => wc().sendInputEvent({ type, x: Math.round(x * z()), y: Math.round(y * z()), ...extra })
   const press = (keys) => {
     const parts = keys.split('+').map(s => s.trim()).filter(Boolean), modifiers = parts.slice(0, -1).map(m => MODS[m.toLowerCase()]).filter(Boolean), k = keyCode(parts.at(-1) || '')
+    if (!k) return
     wc().sendInputEvent({ type: 'keyDown', keyCode: k, modifiers })
     if (!modifiers.length && k.length === 1) wc().sendInputEvent({ type: 'char', keyCode: parts.at(-1), modifiers })
     wc().sendInputEvent({ type: 'keyUp', keyCode: k, modifiers })
@@ -222,7 +223,7 @@ function tools(b, signal, quick) {
       return 'Scrolled ' + direction + ', now at ' + r + 'px.'
     },
     drag: async ({ from_ref, to_ref, from_x, from_y, to_x, to_y }) => {
-      const a = await point(from_ref, from_x, from_y), z2 = await point(to_ref, to_x, to_y), [x1, y1] = a, [x2, y2] = z2
+      const a0 = await point(from_ref, from_x, from_y), z2 = await point(to_ref, to_x, to_y), a = from_ref != null ? await point(from_ref, from_x, from_y) : a0, [x1, y1] = a, [x2, y2] = z2
       await show(a, 'Grab')
       mouse('mouseMove', x1, y1)
       mouse('mouseDown', x1, y1, { button: 'left', clickCount: 1 })
@@ -385,7 +386,7 @@ This came from the quick ask bar, not the chat panel. ${agent ? 'If it needs doi
         try {
           if (signal.aborted || stopped) throw new Error('Stopped')
           if (!c.a) throw new Error('The arguments were not valid JSON, send them again')
-          if (!t[c.name] || c.name === 'clear' || c.name === 'mark' || (!agent && !bg)) throw new Error('Unknown tool ' + c.name)
+          if (!Object.hasOwn(t, c.name) || c.name === 'clear' || c.name === 'mark' || (!agent && !bg)) throw new Error('Unknown tool ' + c.name)
           if (!bg) await t.mark(label, c.name)
           res = await t[c.name](a)
           if (res?.image) { images ? pics.push(res.image) : 0; res = images ? res.text : "This model can't take images, use look instead." }
@@ -403,7 +404,7 @@ This came from the quick ask bar, not the chat panel. ${agent ? 'If it needs doi
   } catch (e) {
     signal.aborted ? out('ai:done') : out('ai:error', { message: e.message + (e.cause ? ': ' + e.cause.message : '') })
   }
-  t.clear()
+  await t.clear()
 }
 
 module.exports = { run }

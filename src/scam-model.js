@@ -11,7 +11,7 @@ const BRANDS = {
 }
 
 const BIAS = -4.512
-const W = [2.2, 2.083, 2.083, 7.285, 2.083, 0.8, 0.933, 2.46, 2.585, -1.138, 2.537, 0.246, 2.548, 1.062, 1.692, 0.697, 2.7, 2.297, 5.054, 2.505, 4.089, 1.425, -5.702]
+const W = [2.2, 2.083, 2.083, 2.4, 2.083, 0.8, 0.933, 2.46, 2.585, -1.138, 2.537, 0.246, 2.548, 1.062, 1.692, 0.697, 2.7, 2.297, 5.054, 2.505, 4.089, 1.425, -5.702]
 const REASONS = [
   'uses a punycode lookalike domain', 'uses a raw IP address', 'uses an unencrypted connection', 'uses a high-risk domain ending',
   'uses excessive subdomains', 'uses an unusually long domain', 'uses lookalike digits in the domain', 'has a brand-new SSL certificate',
@@ -28,15 +28,17 @@ function urlProb(url) {
     for (let k = 0; k < s.length; k++) { h ^= s.charCodeAt(k); h = Math.imul(h, 16777619) }
     idx.push((h >>> 0) % urlModel.d)
   }
+  if (!idx.length) return 0
   let z = urlModel.b
   const scale = urlModel.s / 127
   for (const k of idx) z += urlModel.w[k] * scale
   return 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, z / Math.max(1, Math.sqrt(idx.length))))))
 }
 
-function extract(f) {
+function extract(f = {}) {
+  f ||= {}
   const h = (f.host || '').toLowerCase(), u = (f.url || '').toLowerCase(), txt = ((f.title || '') + ' ' + (f.desc || '') + ' ' + (f.text || '')).toLowerCase()
-  const brandMismatch = Object.entries(BRANDS).some(([b, ok]) => (h.includes(b) || txt.includes(b + ' account') || txt.includes(b + ' login') || txt.includes('official ' + b)) && !ok.some(d => h === d || h.endsWith('.' + d))) ? 1 : 0
+  const brandMismatch = Object.entries(BRANDS).some(([b, ok]) => (new RegExp('(^|[.-])' + b + '([.-]|$)').test(h) || txt.includes(b + ' account') || txt.includes(b + ' login') || txt.includes('official ' + b)) && !ok.some(d => h === d || h.endsWith('.' + d))) ? 1 : 0
   return [
     f.punycode ? 1 : 0, f.ipHost ? 1 : 0, f.https === false ? 1 : 0,
     /\.(xyz|top|tk|ml|ga|cf|gq|click|buzz|work|icu|monster|loan|win|bid|cc|ru|su|pw|club|site|online|fun|pro|store|vip)$/i.test(h) ? 1 : 0,

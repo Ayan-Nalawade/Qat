@@ -5,7 +5,7 @@ const path = require('path');
 const put = require('./put');
 
 const file = () => path.join(app.getPath('userData'), 'passwords.json');
-let cache = null;
+let cache = null, locked = false;
 
 function load() {
   if (cache) return cache;
@@ -16,6 +16,7 @@ function load() {
     } else if (!raw.enc) {
       cache = JSON.parse(raw.data);
     } else {
+      locked = true;
       cache = [];
     }
   } catch {
@@ -25,6 +26,7 @@ function load() {
 }
 
 function persist() {
+  if (locked) return;
   const json = JSON.stringify(cache);
   const enc = safeStorage.isEncryptionAvailable();
   const data = enc ? safeStorage.encryptString(json).toString('base64') : json;
@@ -35,7 +37,8 @@ function list() {
   return load().map(e => ({ ...e }));
 }
 
-function save({ origin, username, password }) {
+function save({ origin, username, password } = {}) {
+  if (!origin) return list();
   let norm;
   try {
     norm = new URL(origin).origin;

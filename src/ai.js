@@ -60,9 +60,10 @@ function setup(ipcMain, ui, browser) {
 
   handle('ai:save', (e, { provider, id, base, model, key }) => {
     const s = read(), old = s.providers?.[id] || {}, d = PROVIDERS[id]
+    if (!d) return changed()
     if (provider) s.provider = provider // an edit to one card must not clear which provider is active
     s.providers ||= {}
-    s.providers[id] = { base: base.trim().replace(/\/+$/, '') || d.base, model: model.trim() || d.model, ...(key === null ? {} : key ? lock(key) : { key: old.key, enc: old.enc }) }
+    s.providers[id] = { base: String(base || '').trim().replace(/\/+$/, '') || d.base, model: String(model || '').trim() || d.model, ...(key === null ? {} : key ? lock(key) : { key: old.key, enc: old.enc }) }
     put(file(), JSON.stringify(s, null, 2))
     return changed()
   })
@@ -78,10 +79,12 @@ function setup(ipcMain, ui, browser) {
 
   on('ai:chat', async (e, { rid, messages, agent, quick }) => {
     const id = pub().provider, c = conf(id), ac = new AbortController(), out = (ch, d) => e.sender.isDestroyed() || e.sender.send(ch, { rid, ...d }), key = e.sender.id + ':' + rid, prev = quick ? null : last
+    const b = quick ? browser.bind(e.sender) : browser
+    if (quick && !b) { out('ai:error', { message: 'Tab closed' }); return }
     runs.set(key, Object.assign(ac, { quick }))
     const job = (async () => {
       await prev
-      try { await run({ base: c.base, model: c.model, headers: headers(id, c), history: messages, agent, quick, signal: ac.signal, browser: quick && browser.bind(e.sender) || browser, out }) }
+      try { await run({ base: c.base, model: c.model, headers: headers(id, c), history: messages, agent, quick, signal: ac.signal, browser: b, out }) }
       catch (err) { out('ai:error', { message: err.message }) }
       finally { runs.delete(key) }
     })()
@@ -98,13 +101,14 @@ const plain = new Set() // models that reject reasoning_effort
 
 async function ask(messages, on = () => {}) {
   const id = pub().provider, c = conf(id)
-  if (useBuiltInScam() || (id !== 'custom' && !c.key)) {
-    const userMsg = messages.find(m => m.role === 'user') || messages[messages.length - 1]
-    const match = String(userMsg?.content || '').match(/<page>([\s\S]*?)<\/page>/)
-    const facts = match ? JSON.parse(match[1]) : {}
-    const res = await scamModel.classify(facts)
+  if (typeof messages === 'string') messages = [{ role: 'user', content: messages }]
+  const userMsg = messages.find(m => m.role === 'user') || messages[messages.length - 1]
+  const pageMatch = String(userMsg?.content || '').match(/<page>([\s\S]*)<\/page>/)
+  if (pageMatch && (useBuiltInScam() || (id !== 'custom' && !c.key))) {
+    const res = await scamModel.classify(JSON.parse(pageMatch[1]))
     return JSON.stringify(res)
   }
+  if (id !== 'custom' && !c.key) throw new Error('No AI key configured')
   const ac = new AbortController(), t = setTimeout(() => ac.abort(), 60000)
   const go = low => fetch(c.base + '/chat/completions', { method: 'POST', headers: headers(id, c), signal: ac.signal, body: JSON.stringify({ model: c.model, messages, temperature: 0, max_tokens: 1500, stream: true, ...(low && { reasoning_effort: 'low' }) }) })
   try {
@@ -131,6 +135,10 @@ async function ask(messages, on = () => {}) {
         if (t.startsWith('{') && t.endsWith('}')) { try { JSON.parse(t); done = true; break } catch {} } // hang up once reply is a complete json object
       }
       if (done) break
+    }
+    if (buf.startsWith('data:')) {
+      const j = buf.slice(5).trim()
+      if (j.startsWith('{')) try { const d = JSON.parse(j).choices?.[0]?.delta; d?.content && (on({ text: d.content }), out += d.content) } catch {}
     }
     return out
   } finally { clearTimeout(t); ac.abort() }

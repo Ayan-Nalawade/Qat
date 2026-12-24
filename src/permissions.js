@@ -20,6 +20,7 @@ const hostOf = u => {
   if (s.includes('://')) {
     try { return new URL(s).host.toLowerCase() } catch { return '' }
   }
+  if (s.includes(':')) return ''
   return s.toLowerCase().split('/')[0]
 }
 
@@ -49,7 +50,7 @@ const all = () => JSON.parse(JSON.stringify(load()))
 const clear = () => { cache = {}; save() }
 
 const attach = (ses, promptFn) => {
-  ses.setPermissionCheckHandler((wc, perm, origin) => get(origin || wc?.getURL(), perm) === 'allow')
+  ses.setPermissionCheckHandler((wc, perm, origin) => get(origin || wc?.getURL(), perm) !== 'block')
   ses.setPermissionRequestHandler(async (wc, perm, cb, details) => {
     const url = details?.requestingUrl || wc?.getURL() || ''
     const d = get(url, perm)

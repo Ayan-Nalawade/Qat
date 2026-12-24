@@ -17,6 +17,7 @@ function page() {
 function close() { if (view && !view.webContents.isDestroyed()) view.webContents.close(); view = null }
 
 async function load(url, signal, settle) {
+  if (signal.aborted) throw new Error('Stopped')
   const w = page(), stop = () => w.stop()
   signal.addEventListener('abort', stop, { once: true })
   try { await Promise.race([w.loadURL(url).catch(e => { if (!/ERR_ABORTED/.test(e.message)) throw new Error('Could not open ' + url + ' (' + e.message.split(' loading')[0] + ')') }), sleep(15000)]) }
@@ -45,14 +46,15 @@ async function search(q, signal) {
   let w = await load('https://www.google.com/search?hl=en&q=' + encodeURIComponent(q), signal, 300)
   let r = /\/sorry\/|consent\./.test(w.getURL()) ? null : await w.executeJavaScript(GOOGLE)
   if (!r?.out.length) { w = await load('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(q), signal, 100); r = await w.executeJavaScript(DDG) } // google wants a captcha now and then
-  if (!r.out.length) return 'No results for "' + q + '".'
+  if (!r?.out?.length) return 'No results for "' + q + '".'
   return (r.ans ? 'Quick answer: ' + r.ans + '\n\n' : '') + r.out.map((x, i) => `${i + 1}. ${x.t}\n${x.u}\n${x.s}`).join('\n\n')
 }
 
 let last = ''
 async function read(url, offset, signal) {
   if (!/^https?:\/\//i.test(url)) { if (/^[a-z][\w+.-]*:/i.test(url) && !/^[\w.-]+:\d/.test(url)) throw new Error('I can only read http and https pages'); url = 'https://' + url }
-  const w = offset && last === url && view ? view.webContents : await load(url, signal, 900)
+  const w = offset && last === url && view && !view.webContents.isDestroyed() ? page() : await load(url, signal, 900)
+  if (signal?.aborted) throw new Error('Stopped')
   last = url
   const t = await w.executeJavaScript(`(() => { const m = document.querySelector('main, article, [role=main]'), b = document.body?.innerText || ''; return m && m.innerText.length > 600 ? m.innerText : b })()`)
   const text = t.replace(/\n{3,}/g, '\n\n')

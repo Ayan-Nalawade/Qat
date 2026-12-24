@@ -80,7 +80,7 @@ body[data-tone="light"], .lg[data-tone="light"] { --fg: #0e1014; --dim: rgba(14,
 .tab.incog .title { font-style: italic; }
 .tab .incog { width: 16px; height: 16px; flex: none; opacity: .85; }
 /* incognito only darkens the toolbar when the page behind it is dark too, otherwise white text landed on a light bar */
-body.incog[data-tone="dark"] { --fg: #e8ecf5; }
+body.incog { --fg: #e8ecf5; --dim: rgba(232,236,245,.72); --hov: rgba(255,255,255,.14); }
 body.incog #top, body.incog #strip, body.incog #bmbar { background: rgba(24, 26, 36, .78); }
 body.incog #omni { background: rgba(14, 16, 22, .65); }
 body.incog #star, body.incog #shield { display: none; } /* they do nothing here, the page is never written to disk */

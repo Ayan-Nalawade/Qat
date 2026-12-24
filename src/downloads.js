@@ -13,7 +13,10 @@ const load = () => {
   if (items) return items;
   try {
     items = JSON.parse(fs.readFileSync(file(), 'utf8'));
-    for (const r of items) if (r.id >= nextId) nextId = r.id + 1;
+    for (const r of items) {
+      if (r.id >= nextId) nextId = r.id + 1;
+      if (r.scan?.level === 'scanning') delete r.scan;
+    }
   } catch {
     items = [];
   }
@@ -50,7 +53,7 @@ const attach = (ses, incog, onUpdate) => {
       rec.receivedBytes = item.getReceivedBytes();
       rec.totalBytes = item.getTotalBytes();
       rec.state = state;
-      active.delete(id);
+      if (state !== 'interrupted' || !item.canResume()) active.delete(id);
       if (state === 'completed') {
         rec.scan = { level: 'scanning', reason: 'Scanning file...' };
         onUpdate();
@@ -59,23 +62,29 @@ const attach = (ses, incog, onUpdate) => {
           else delete rec.scan;
           if (!incog) save();
           onUpdate();
-        }).catch(() => {});
+        }).catch(() => {
+          rec.scan = { level: 'unknown', reason: 'Scan failed' };
+          if (!incog) save();
+          onUpdate();
+        });
+      } else {
+        if (!incog) save();
+        onUpdate();
       }
-      if (!incog) save();
-      onUpdate();
     });
     onUpdate();
   });
 };
 
-const list = () => load();
-const pause = (id) => active.get(id)?.pause();
-const resume = (id) => active.get(id)?.resume();
+const list = (incog = false) => load().filter(r => incog ? true : !r.incog);
+const pause = (id) => { const it = active.get(id); if (!it) return; it.pause(); const r = load().find(x => x.id === id); if (r) r.state = 'paused'; };
+const resume = (id) => { const it = active.get(id); if (!it?.canResume()) return; it.resume(); const r = load().find(x => x.id === id); if (r) r.state = 'progressing'; };
 const cancel = (id) => active.get(id)?.cancel();
 const open = (id) => {
   const r = load().find((x) => x.id === id);
-  if (r?.scan?.level === 'dangerous') return { blocked: true, reason: r.scan.reason };
-  if (r?.savePath) shell.openPath(r.savePath);
+  if (!r || r.state !== 'completed') return;
+  if (r.scan?.level === 'dangerous' || r.scan?.level === 'scanning') return { blocked: true, reason: r.scan.reason };
+  if (r.savePath) shell.openPath(r.savePath);
 };
 const show = (id) => { const r = load().find((x) => x.id === id); if (r?.savePath) shell.showItemInFolder(r.savePath); };
 const clear = () => { items = load().filter((r) => r.state === 'progressing' || r.state === 'paused'); save(); };

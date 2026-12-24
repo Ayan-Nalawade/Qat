@@ -43,15 +43,15 @@ module.exports = {
     const moved = list.filter(inF)
     if (!moved.length) return
     list = list.filter(b => !inF(b))
-    const j = list.findIndex(b => (beforeUrl && b.url === beforeUrl) || (beforeFolder && b.folder === beforeFolder))
+    const j = beforeUrl ? list.findIndex(b => b.url === beforeUrl && (beforeFolder === undefined || b.folder === beforeFolder)) : beforeFolder ? list.findIndex(b => b.folder === beforeFolder || b.folder?.startsWith(beforeFolder + '/')) : -1
     list.splice(j < 0 ? list.length : j, 0, ...moved)
     save()
   },
   icon(url, f) { const b = list.find(x => x.url === url); if (!b || b.icon === f) return false; b.icon = f; save(); return true },
-  remove(url, folder) { list = list.filter(b => b.url !== url || (folder !== undefined && b.folder !== folder)); save() },
-  move(url, folder) { const b = list.find(x => x.url === url); if (b) { b.folder = folder; save() } },
+  remove(url, folder) { list = list.filter(b => b.url !== url || (folder !== undefined && (b.folder || '') !== (folder || ''))); save() },
+  move(url, folder) { const b = list.find(x => x.url === url); if (b) { b.folder = folder || ''; save() } },
   add(items) {
-    const seen = new Set(list.map(b => b.url)), fresh = items.filter(b => /^https?:/.test(b.url) && !seen.has(b.url) && seen.add(b.url))
+    const seen = new Set(list.map(b => b.url)), fresh = items.filter(b => b && /^https?:/.test(b.url || '') && !seen.has(b.url) && seen.add(b.url)).map(b => ({ url: b.url, title: b.title || b.url, folder: b.folder || '', icon: b.icon || '' }))
     list.push(...fresh)
     save()
     return fresh.length
@@ -63,8 +63,9 @@ module.exports = {
     return list.length
   },
   match(q) {
-    const words = q.trim().toLowerCase().split(/\s+/)
-    return list.filter(b => b.url !== '__FOLDER__' && words.every(w => (strip(b.url) + ' ' + b.title).toLowerCase().includes(w))) // folder rows are not places to go
+    const words = String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean)
+    if (!words.length) return []
+    return list.filter(b => b.url !== '__FOLDER__' && words.every(w => (strip(b.url) + ' ' + (b.title || '')).toLowerCase().includes(w))) // folder rows are not places to go
       .sort((a, b) => strip(b.url).toLowerCase().startsWith(words[0]) - strip(a.url).toLowerCase().startsWith(words[0])).slice(0, 3)
   },
   createFolder(name) {
@@ -76,8 +77,9 @@ module.exports = {
     return 1
   },
   removeFolder(name) { // the folder row goes, its bookmarks stay and drop back to the top level
-    list = list.filter(b => !(b.url === '__FOLDER__' && b.folder === name))
-    list.forEach(b => { if (b.folder === name) b.folder = '' })
+    const sub = b => b.folder === name || b.folder?.startsWith(name + '/')
+    list = list.filter(b => !(b.url === '__FOLDER__' && sub(b)))
+    list.forEach(b => { if (sub(b)) b.folder = '' })
     save()
   },
 }

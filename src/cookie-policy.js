@@ -1,8 +1,11 @@
+const { getDomain } = require('tldts-experimental')
 const host = value => { try { return new URL(value).hostname.replace(/^www\./, '').toLowerCase() } catch { return '' } }
+const site = h => getDomain(h, { allowPrivateDomains: true }) || h
 
 function thirdParty(requestUrl, topUrl, blockedHosts) {
   const top = host(topUrl), request = host(requestUrl)
-  return !!top && !!request && blockedHosts.has(top) && request !== top && !request.endsWith('.' + top) && !top.endsWith('.' + request)
+  if (!top || !request || !blockedHosts.has(top)) return false
+  return site(request) !== site(top)
 }
 
 const without = (headers, name) => Object.fromEntries(Object.entries(headers || {}).filter(([key]) => key.toLowerCase() !== name))

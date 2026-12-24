@@ -29,15 +29,15 @@ function parsePE(buf) {
   const nSec = buf.readUInt16LE(peOff + 6), optSz = buf.readUInt16LE(peOff + 20), chars = buf.readUInt16LE(peOff + 22), optOff = peOff + 24
   if (optOff + optSz > buf.length || optSz < 24) return null
   const is64 = buf.readUInt16LE(optOff) === 0x20b, ep = buf.readUInt32LE(optOff + 16), dllChars = optSz >= 72 ? buf.readUInt16LE(optOff + 70) : 0
-  const ddOff = optOff + (is64 ? 112 : 96), numDd = optOff + (is64 ? 108 : 92) <= buf.length ? buf.readUInt32LE(optOff + (is64 ? 108 : 92)) : 0
-  const secDirSize = numDd > 4 && ddOff + 40 <= buf.length ? buf.readUInt32LE(ddOff + 36) : 0
+  const ddOff = optOff + (is64 ? 112 : 96), numDd = optOff + (is64 ? 108 : 92) + 4 <= optOff + optSz ? buf.readUInt32LE(optOff + (is64 ? 108 : 92)) : 0
+  const secDirSize = numDd > 4 && ddOff + 40 <= optOff + optSz ? buf.readUInt32LE(ddOff + 36) : 0
   let secOff = optOff + optSz, maxRawEnd = 0, rwx = 0, maxEnt = 0, sumEnt = 0, zeroRaw = 0
   const secs = []
   for (let i = 0; i < Math.min(nSec, 32) && secOff + 40 <= buf.length; i++, secOff += 40) {
     const name = buf.toString('ascii', secOff, secOff + 8).replace(/\0.*$/, '')
     const vSize = buf.readUInt32LE(secOff + 8), vAddr = buf.readUInt32LE(secOff + 12), rSize = buf.readUInt32LE(secOff + 16), rPtr = buf.readUInt32LE(secOff + 20), sChars = buf.readUInt32LE(secOff + 36)
     if (rPtr + rSize > maxRawEnd) maxRawEnd = Math.min(buf.length, rPtr + rSize)
-    if ((sChars & 0xe0000000) === 0xe0000000) rwx++
+    if (((sChars & 0xe0000000) >>> 0) === 0xe0000000) rwx++
     if (rSize === 0 && vSize > 0) zeroRaw++
     const ent = entropy(rSize > 0 && rPtr < buf.length ? buf.subarray(rPtr, Math.min(buf.length, rPtr + Math.min(rSize, 262144))) : Buffer.alloc(0))
     if (ent > maxEnt) maxEnt = ent
@@ -71,13 +71,16 @@ async function scanFile(filePath) {
   if (!filePath || !fs.existsSync(filePath)) return null
   const ext = path.extname(filePath)
   if (!PE_EXT.test(ext) && !SCRIPT_EXT.test(ext)) return null
-  const buf = fs.readFileSync(filePath)
-  const sha256 = crypto.createHash('sha256').update(buf).digest('hex')
+  const st = fs.statSync(filePath), hash = crypto.createHash('sha256')
+  const buf = st.size <= 64 * 1024 * 1024 ? fs.readFileSync(filePath) : (() => { const b = Buffer.alloc(Math.min(st.size, 4 * 1024 * 1024)), fd = fs.openSync(filePath, 'r'); try { fs.readSync(fd, b, 0, b.length, 0) } finally { fs.closeSync(fd) } return b })()
+  if (st.size <= 64 * 1024 * 1024) hash.update(buf); else await new Promise((ok, no) => fs.createReadStream(filePath).on('data', d => hash.update(d)).on('end', ok).on('error', no))
+  const sha256 = hash.digest('hex')
   const known = await lookupHash(sha256)
   if (known) return { level: 'dangerous', reason: `Blocked: matches MalwareBazaar signature (${known})`, sha256 }
 
   if (SCRIPT_EXT.test(ext)) {
-    const txt = buf.toString('utf8', 0, Math.min(buf.length, 256 * 1024))
+    const isU16 = (buf[0] === 0xff && buf[1] === 0xfe) || (buf.length > 4 && buf[1] === 0 && buf[3] === 0)
+    const txt = buf.toString(isU16 ? 'utf16le' : 'utf8', isU16 && buf[0] === 0xff ? 2 : 0, Math.min(buf.length, 256 * 1024))
     const hits = [
       /-e(nc|ncodedcommand)\s+[A-Za-z0-9+/=]{20,}/i.test(txt) && 'encoded PowerShell payload',
       /(DownloadString|Invoke-WebRequest|curl\s+http|certutil\s+-urlcache|bitsadmin)/i.test(txt) && 'remote payload downloader',

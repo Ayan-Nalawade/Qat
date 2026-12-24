@@ -56,15 +56,15 @@ module.exports = {
     if (!q) return { inline: '', items: [] }
     const words = q.split(/\s+/), hosts = new Map(), items = []
     for (const e of h.values()) {
-      const s = strip(e.u), host = s.split('/')[0], sc = score(e)
+      const s = strip(e.u).toLowerCase(), host = s.split('/')[0], sc = score(e)
       if (!/\s/.test(q) && host.startsWith(q.replace(/^www\./, ''))) hosts.set(host, (hosts.get(host) || 0) + sc)
-      const hay = (s + ' ' + e.t).toLowerCase()
+      const hay = s + ' ' + (e.t || '').toLowerCase()
       if (words.every(w => hay.includes(w))) items.push({ e, sc: sc * (s.startsWith(q) ? 3 : 1) })
     }
     items.sort((a, b) => b.sc - a.sc)
     let inline = [...hosts].sort((a, b) => b[1] - a[1])[0]?.[0] || ''
     if (inline && q.startsWith('www.')) inline = 'www.' + inline // hosts are stored without the www, so restore it before the length check drops the match
-    if (!inline || q.length > inline.length) inline = items.map(i => strip(i.e.u)).find(s => s.startsWith(q)) || ''
+    if (!inline || q.length > inline.length) inline = items.map(i => strip(i.e.u).toLowerCase()).find(s => s.startsWith(q.replace(/^www\./, ''))) || ''
     return { inline, items: items.slice(0, 5).map(({ e }) => ({ url: e.u, title: e.t })) }
   },
 }

@@ -77,7 +77,7 @@ function renderTabs() {
 function render() { renderWorkspaces(); renderTabs() }
 
 $('#ws-btn').onclick = () => { wsPop.hidden = !wsPop.hidden }
-$('#col-btn').onclick = () => document.body.classList.toggle('collapsed')
+$('#col-btn').onclick = () => { const c = document.body.classList.toggle('collapsed'); qat.vtabs.collapse?.(c) }
 $('#new-tab').onclick = () => qat.newTab()
 $('#ws-form').onsubmit = e => {
   e.preventDefault()
@@ -94,5 +94,7 @@ document.addEventListener('click', e => {
 qat.on('tabs', data => {
   state = { ...state, ...data }
   render()
+qat.ready()
 })
 render()
+qat.ready()

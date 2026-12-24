@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' qat:; img-src 'self' qat: data:; style-src 'self' qat: 'unsafe-inline'">
+<title>Page Source</title>
+<link rel="icon" href="qat://settings/shared/icon.png">
+<link rel="stylesheet" href="qat://settings/shared/style.css">
+<link rel="stylesheet" href="qat://settings/settings.css">
+<style>
+pre { margin: 12px 0 0; padding: 14px; border-radius: 10px; background: var(--bg2, rgba(0,0,0,.25)); overflow: auto; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+<nav>
+  <div class="brand"><img src="qat://settings/shared/icon.png" alt=""><span>Qat</span></div>
+  <a href="qat://settings">Settings</a>
+  <a href="qat://history">History<kbd>Ctrl+H</kbd></a>
+  <a href="qat://downloads">Downloads</a>
+  <a href="qat://passwords">Passwords</a>
+  <a href="qat://clear-data">Clear data</a>
+  <a href="qat://bookmarks">Bookmarks</a>
+  <a href="qat://extensions">Extensions</a>
+</nav>
+<main>
+  <h2 id="title">Page source</h2>
+  <p class="sub" id="url"></p>
+  <pre id="code"></pre>
+</main>
+<script src="source.js"></script>
+</body>
+</html>

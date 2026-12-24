@@ -17,8 +17,8 @@ function newTabTarget(cfg = {}) {
   if (cfg.newTabPage === 'history') return 'qat://history'
   if (cfg.newTabPage === 'blank') return 'about:blank'
   if (cfg.newTabPage === 'custom') {
-    if (unsafe(cfg.newTabCustom)) return 'about:blank'
-    const url = toUrl(cfg.newTabCustom || '')
+    if (!cfg.newTabCustom?.trim() || unsafe(cfg.newTabCustom)) return 'about:blank'
+    const url = toUrl(cfg.newTabCustom)
     return allowed(url) ? url : 'about:blank'
   }
   return homePage(cfg)

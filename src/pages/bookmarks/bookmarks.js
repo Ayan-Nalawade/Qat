@@ -79,7 +79,7 @@ async function draw() {
       }
       const x = el('button', 'pill', 'Remove')
       x.onclick = async () => { await qat.bm.remove(b.url, b.folder); draw() }
-      row.oncontextmenu = async e => { e.preventDefault(); await qat.bm.remove(b.url, b.folder); draw() }
+      row.oncontextmenu = async e => { e.preventDefault(); e.stopPropagation(); if (confirm(`Remove "${b.title || b.url}"?`)) { await qat.bm.remove(b.url, b.folder); draw() } }
       row.append(dragHandle, a, folderSel, x)
       row.addEventListener('dragstart', e => {
         dragSrc = row
@@ -93,17 +93,19 @@ async function draw() {
       row.addEventListener('dragover', e => {
         e.preventDefault()
         e.dataTransfer.dropEffect = 'move'
-        const after = getDragAfterElement(list, e.clientY)
-        if (after == null) list.appendChild(row)
-        else list.insertBefore(row, after)
+        if (!dragSrc || dragSrc === row) return
+        const parent = row.parentElement
+        const after = getDragAfterElement(parent, e.clientY)
+        if (after == null) parent.appendChild(dragSrc)
+        else parent.insertBefore(dragSrc, after)
       })
       row.addEventListener('drop', async e => {
         e.preventDefault()
         if (dragSrc && dragSrc !== row) {
           const url = dragSrc.dataset.url
           const newFolder = row.dataset.folder
-          const after = getDragAfterElement(list, e.clientY) // dragover moved the node in DOM; sync model
-          const before = after ? after.dataset.url : null
+          const next = dragSrc.nextElementSibling
+          const before = next?.classList?.contains('item') ? next.dataset.url : null
           await qat.bm.reorder(url, before, newFolder)
           dragSrc = null
           draw()

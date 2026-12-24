@@ -10,13 +10,13 @@ function langCode(lang) {
 }
 
 async function googleTranslateChunk(texts, code) {
-  const sep = '\n|||\n';
+  const sep = '\n§§§\n';
   const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(code)}&dt=t&q=${encodeURIComponent(texts.join(sep))}`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
-  const joined = data[0].map(s => s[0]).join('');
-  return joined.split(/\s*\|\|\|\s*/);
+  const joined = Array.isArray(data?.[0]) ? data[0].map(s => s?.[0] || '').join('') : '';
+  return joined.split(/\s*§§§\s*/);
 }
 
 async function translateTexts(texts, targetLang, askFn, readyFn) {
@@ -31,8 +31,8 @@ async function translateTexts(texts, targetLang, askFn, readyFn) {
   }
   const code = langCode(targetLang);
   const out = [];
-  for (let i = 0; i < texts.length; i += 25) {
-    const chunk = texts.slice(i, i + 25);
+  for (let i = 0; i < texts.length; i += 12) {
+    const chunk = texts.slice(i, i + 12);
     const tr = await googleTranslateChunk(chunk, code);
     for (let j = 0; j < chunk.length; j++) out.push(tr[j] ?? chunk[j]);
   }
@@ -42,13 +42,13 @@ async function translateTexts(texts, targetLang, askFn, readyFn) {
 async function translatePage(wc, targetLang = 'English', askFn, readyFn) {
   const texts = await wc.executeJavaScript(`(() => {
     if (!document.body) return [];
-    const skip = new Set(['SCRIPT','STYLE','NOSCRIPT','CODE','PRE','TEXTAREA','INPUT']);
+    if (window.__qatOrig?.length) return window.__qatOrig.map(x => x.text.trim());
     const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const list = [], out = [];
     let n;
     while ((n = w.nextNode()) && list.length < 150) {
       const p = n.parentElement;
-      if (!p || skip.has(p.tagName)) continue;
+      if (!p || p.closest('script,style,noscript,code,pre,textarea,input,svg')) continue;
       const t = n.nodeValue;
       if (!t || !t.trim()) continue;
       const r = p.getBoundingClientRect();
@@ -67,9 +67,9 @@ async function translatePage(wc, targetLang = 'English', askFn, readyFn) {
     const c = document.createElement('canvas');
     c.width = innerWidth; c.height = innerHeight;
     c.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647';
-    document.body.appendChild(c);
     const ctx = c.getContext('2d');
     if (!ctx) return;
+    document.body.appendChild(c);
     const sand = ['#e6c999','#d4b483','#c29b61','#a88454'];
     const particles = [];
 
@@ -77,7 +77,7 @@ async function translatePage(wc, targetLang = 'English', askFn, readyFn) {
       const p = node.parentElement;
       if (!p || tr[idx] == null) return;
       const r = p.getBoundingClientRect();
-      if (r.bottom < 0 || r.top > innerHeight) { node.nodeValue = tr[idx]; return; }
+      if (r.bottom < 0 || r.top > innerHeight) { node.nodeValue = text.replace(text.trim(), () => tr[idx]); return; }
       const col = getComputedStyle(p).color;
       const count = Math.min(18, Math.max(5, Math.floor((r.width * r.height) / 350)));
       for (let i = 0; i < count; i++) {

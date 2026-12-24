@@ -1,18 +1,20 @@
 const escape = value => String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const decodeTitle = value => String(value || '').replace(/&(amp|lt|gt|quot|nbsp|#39);/gi, (m, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', nbsp: ' ', '#39': "'" })[e.toLowerCase()] || m)
 const clean = value => String(value || '')
   .replace(/<!--[^]*?-->/g, '')
   .replace(/<(script|style|noscript|iframe|object|embed|svg|form|button|input|textarea|select)\b[^]*?<\/\1\s*>/gi, '')
-  .replace(/<(script|style|noscript|iframe|object|embed|svg|form|button|input|textarea|select)\b[^>]*\/?\s*>/gi, '')
-  .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-  .replace(/\s(?:href|src)\s*=\s*(["'])\s*javascript:[^]*?\1/gi, '')
+  .replace(/<(script|style|noscript|iframe|object|embed|svg|form|button|input|textarea|select|meta|base)\b[^>]*\/?\s*>/gi, '')
+  .replace(/[\s/]on\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+  .replace(/[\s/](?:href|src)\s*=\s*(?:(["'])\s*(?:javascript|data|vbscript):[^]*?\1|(?:javascript|data|vbscript):[^\s>]*)/gi, '')
 
 function extractArticle(source) {
-  const html = String(source || '')
-  const title = html.match(/<title\b[^>]*>([^]*?)<\/title>/i)?.[1]?.replace(/<[^>]+>/g, '').trim() || 'Reader'
+  const raw = String(source || '')
+  const title = decodeTitle(raw.match(/<title\b[^>]*>([^]*?)<\/title>/i)?.[1]?.replace(/<[^>]+>/g, '').trim() || 'Reader')
+  const html = clean(raw)
   const candidates = [...html.matchAll(/<(article|main)\b[^>]*>([^]*?)<\/\1\s*>/gi)]
   let body = candidates.sort((a, b) => b[2].replace(/<[^>]+>/g, '').length - a[2].replace(/<[^>]+>/g, '').length)[0]?.[0]
-  if (!body) body = html.match(/<body\b[^>]*>([^]*?)<\/body\s*>/i)?.[0] || html
-  return { title, html: clean(body) }
+  if (!body) body = html.match(/<body\b[^>]*>([^]*?)<\/body\s*>/i)?.[1] || html
+  return { title, html: body }
 }
 
 function readerHtml(article) {

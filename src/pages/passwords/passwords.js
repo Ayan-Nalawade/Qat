@@ -4,14 +4,14 @@ let all = [], shownIds = new Set()
 
 function draw() {
   const q = $('#q').value.trim().toLowerCase()
-  const hits = all.filter(p => !q || `${p.url} ${p.username}`.toLowerCase().includes(q))
+  const hits = all.filter(p => !q || `${p.origin} ${p.username}`.toLowerCase().includes(q))
   list.replaceChildren()
   if (!hits.length) return list.append(Object.assign(el('div', 'box'), { innerHTML: '<div class="empty">' + (all.length ? 'Nothing matches' : 'No saved passwords yet.') + '</div>' }))
   const box = el('div', 'box')
   for (const p of hits) {
     const row = el('div', 'item'), txt = el('div', 'txt'), acts = el('div', 'pw-acts')
     const vis = shownIds.has(p.id), val = el('span', 'pw-val', vis ? p.password : '••••••••')
-    txt.append(el('b', 'url', p.url), el('small', 'url', p.username))
+    txt.append(el('b', 'url', p.origin), el('small', 'url', p.username))
 
     const btn = (label, fn, cls = 'pill') => { const b = el('button', cls, label); b.type = 'button'; b.onclick = fn; return b }
     const tog = btn(vis ? 'Hide' : 'Show', () => { vis ? shownIds.delete(p.id) : shownIds.add(p.id); draw() })
@@ -28,7 +28,7 @@ $('#q').oninput = draw
 $('#gen').onclick = async () => { $('#f-pass').value = await qat.pw.generate() }
 $('#add-form').onsubmit = async e => {
   e.preventDefault()
-  const entry = { url: $('#f-url').value.trim(), username: $('#f-user').value.trim(), password: $('#f-pass').value }
+  const entry = { origin: $('#f-url').value.trim(), username: $('#f-user').value.trim(), password: $('#f-pass').value }
   await qat.pw.save(entry)
   e.target.reset()
   all = await qat.pw.list()
@@ -36,7 +36,7 @@ $('#add-form').onsubmit = async e => {
 }
 $('#export').onclick = () => {
   const esc = s => '"' + String(s ?? '').replace(/"/g, '""') + '"'
-  const csv = ['url,username,password', ...all.map(p => [p.url, p.username, p.password].map(esc).join(','))].join('\n')
+  const csv = ['origin,username,password', ...all.map(p => [p.origin, p.username, p.password].map(esc).join(','))].join('\n')
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), download: 'passwords.csv' })
   a.click()
   URL.revokeObjectURL(a.href)

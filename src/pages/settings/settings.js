@@ -70,7 +70,7 @@ const scam = $('#scam')
 qat.scam.get().then(v => scam.checked = v)
 scam.onchange = async () => { scam.checked = await qat.scam.set(scam.checked) }
 
-const cfgToggles = [['#offline-scam', 'offlineScamCheck', true], ['#anti-fp', 'antiFingerprint'], ['#cookie-banners', 'blockCookieBanners'], ['#vtabs', 'verticalTabs']]
+const cfgToggles = [['#offline-scam', 'offlineScamCheck', true], ['#anti-fp', 'antiFingerprint', true], ['#cookie-banners', 'blockCookieBanners', true], ['#vtabs', 'verticalTabs']]
 qat.settings.get().then(s => {
   for (const [sel, key, def] of cfgToggles) {
     const el = $(sel)

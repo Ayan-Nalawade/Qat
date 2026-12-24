@@ -1,7 +1,7 @@
 const escape = value => String(value || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const decode = value => String(value || '').replace(/&(?:#(\d+)|#x([\da-f]+)|(quot|amp|lt|gt|nbsp));/gi, (m, dec, hex, entity) => {
-  if (dec) return String.fromCodePoint(Number(dec))
-  if (hex) return String.fromCodePoint(parseInt(hex, 16))
+  if (dec) { const n = Number(dec); return n <= 0x10ffff ? String.fromCodePoint(n) : m }
+  if (hex) { const n = parseInt(hex, 16); return n <= 0x10ffff ? String.fromCodePoint(n) : m }
   return ({ quot: '"', amp: '&', lt: '<', gt: '>', nbsp: ' ' })[entity.toLowerCase()]
 })
 const text = value => decode(String(value || '').replace(/<[^>]*>/g, '').trim())
@@ -13,7 +13,7 @@ function toNetscape(items) {
     if (b.url === '__FOLDER__' || !/^https?:\/\//i.test(b.url || '')) continue
     const f = b.folder || ''
     if (f !== folder) {
-      if (folder !== null) out.push('</DL><p>')
+      if (folder) out.push('</DL><p>')
       if (f) out.push(`<DT><H3>${escape(f)}</H3>`, '<DL><p>')
       folder = f
     }

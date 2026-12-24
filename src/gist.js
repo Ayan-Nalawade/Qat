@@ -2,7 +2,10 @@ const API = 'https://api.github.com/gists'
 const FILES = { bookmarks: 'qat-bookmarks.json', settings: 'qat-settings.json' }
 
 function publicSettings(settings) {
-  return Object.fromEntries(Object.entries(settings || {}).filter(([key]) => !/(?:token|secret|password|api.?key)/i.test(key) && key !== '__proto__'))
+  return Object.fromEntries(Object.entries(settings || {}).filter(([key]) => !/(?:token|secret|password|api.?key)/i.test(key) && key !== '__proto__').map(([key, val]) => {
+    if (key === 'providers' && val && typeof val === 'object') return [key, Object.fromEntries(Object.entries(val).map(([id, c]) => [id, c && typeof c === 'object' ? Object.fromEntries(Object.entries(c).filter(([k]) => !/(?:key|token|secret|enc)/i.test(k))) : c]))]
+    return [key, val]
+  }))
 }
 
 class GistSync {
@@ -53,7 +56,7 @@ class GistSync {
     if (!bookmarksFile || !settingsFile) throw new Error('This gist does not contain Qat sync files')
     const bookmarks = JSON.parse(await this.content(bookmarksFile))
     const settings = JSON.parse(await this.content(settingsFile))
-    if (!Array.isArray(bookmarks) || bookmarks.some(b => !b || !/^https?:\/\//i.test(b.url || ''))) throw new Error('The gist contains invalid bookmarks')
+    if (!Array.isArray(bookmarks) || bookmarks.some(b => !b || (b.url !== '__FOLDER__' && !/^https?:\/\//i.test(b.url || '')))) throw new Error('The gist contains invalid bookmarks')
     if (!settings || Array.isArray(settings) || typeof settings !== 'object') throw new Error('The gist contains invalid settings')
     return { bookmarks, settings: publicSettings(settings), downloadedAt: Date.now() }
   }

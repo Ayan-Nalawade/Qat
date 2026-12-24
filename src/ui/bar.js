@@ -24,6 +24,7 @@ const tabEls = new Map()
 let lastState = ''
 function render() {
   document.body.classList.toggle('vtabs', !!state.verticalTabs)
+  syncBH()
   const visTabs = state.activeWorkspace ? state.tabs.filter(t => !t.workspaceId || t.workspaceId === state.activeWorkspace) : state.tabs
   const cur = visTabs.find(t => t.id === state.activeId) || state.tabs.find(t => t.id === state.activeId) || state.tabs[0] || { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, shield: false, blocked: 0, zoom: 100 }
   let moved = false
@@ -212,11 +213,11 @@ function overflow() { // anything cut off by the window edge moves into the >> d
   more.onclick = () => showFolder(hid.flatMap(el => el._b.items || [el._b]), more)
 }
 
+const syncBH = () => { const h = (state.verticalTabs ? 48 : 88) + (bmd.show ? 30 : 0); if (h !== BH) { BH = h; cv.style.height = BH + 'px'; qat.strip(BH); fit(); want() } }
 qat.on('bookmarks', d => {
   bmd = d
   $('#bmbar').hidden = !d.show
-  const h = d.show ? 118 : 88
-  if (h !== BH) { BH = h; cv.style.height = BH + 'px'; qat.strip(BH); fit(); want() }
+  syncBH()
   $('#bms').replaceChildren(...d.items.map(bmBtn))
   $('#bm-other').hidden = !d.other.length
   $('#bm-other').onclick = () => showFolder(d.other, $('#bm-other'))
@@ -312,9 +313,9 @@ function paintSite() {
     n.ontoggle = fit
     sitepop.append(n)
   }
-  if (d.perms && Object.keys(d.perms).length) {
+  if (d.permissions && Object.keys(d.permissions).length) {
     sitepop.append(mk('hr'))
-    for (const [k, v] of Object.entries(d.perms)) {
+    for (const [k, v] of Object.entries(d.permissions)) {
       const r = mk('div', 'srow')
       const sel = mk('select', 'pop-sel')
       for (const opt of ['ask', 'allow', 'block']) sel.append(new Option(opt, opt, false, v === opt))
@@ -350,12 +351,15 @@ $('#site').onclick = async () => {
 
 function build(v, m, g = []) {
   const list = [looksUrl(v) ? { kind: 'url', text: v, url: v } : { kind: 'search', text: v, title: v + ' - Google Search', url: gsearch(v) }], seen = new Set([bare(v)])
-  for (const h of m.items) if (!seen.has(bare(h.url))) { seen.add(bare(h.url)); list.push({ kind: 'url', text: bare(h.url), title: h.title, url: h.url, star: h.star }) }
+  for (const h of m.items) {
+    if (h.kind === 'tab') { list.push({ kind: 'tab', tabId: h.tabId, text: bare(h.url), title: h.title, url: h.url }); continue }
+    if (!seen.has(bare(h.url))) { seen.add(bare(h.url)); list.push({ kind: 'url', text: bare(h.url), title: h.title, url: h.url, star: h.star }) }
+  }
   for (const q of g) if (q !== typed) list.push({ kind: 'search', text: q, url: gsearch(q) })
   return list
 }
 
-function go(s) { qat.go(s.url); omni.blur() }
+function go(s) { s.kind === 'tab' && s.tabId != null ? qat.activateTab(s.tabId) : qat.go(s.url); omni.blur() }
 
 omni.addEventListener('input', async e => {
   typed = omni.value
@@ -513,7 +517,7 @@ function paintDl() {
       c.onclick = () => qat.dl.cancel(d.id)
       row.append(p, c)
     } else if (d.state === 'completed') {
-      if (d.scan?.level !== 'dangerous') {
+      if (d.scan?.level !== 'dangerous' && d.scan?.level !== 'scanning') {
         const o = mk('button', 'pop-btn', 'Open')
         o.onclick = () => { qat.dl.open(d.id); openPop(null) }
         row.append(o)
@@ -546,7 +550,7 @@ qat.on('perm:ask', d => {
   const block = mk('button', 'pop-btn', 'Block')
   block.onclick = () => { qat.perm.reply(d.id, false, rem.checked); openPop(null) }
   act.append(allow, block)
-  permpop.append(mk('div', 'pop-hd', d.origin || 'Site permission'), mk('div', 'pop-sub', 'Wants to use ' + d.permission), chk, act)
+  permpop.append(mk('div', 'pop-hd', d.host || 'Site permission'), mk('div', 'pop-sub', 'Wants to use ' + (d.perm || 'permission')), chk, act)
   openPop(permpop, $('#site'), true)
 })
 
