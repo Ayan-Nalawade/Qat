@@ -503,6 +503,7 @@ function paintDl() {
     const row = mk('div', 'dl-item'), meta = mk('div', 'dl-meta')
     const pct = d.totalBytes > 0 ? Math.round((d.receivedBytes / d.totalBytes) * 100) + '%' : ''
     meta.append(mk('span', '', d.filename), mk('small', '', d.state + (pct ? ' · ' + pct : '')))
+    if (d.scan?.level === 'dangerous' || d.scan?.level === 'suspicious') meta.append(mk('small', '', d.scan.reason))
     row.append(meta)
     if (d.state === 'progressing' || d.state === 'paused') {
       const paused = d.state === 'paused'
@@ -512,11 +513,14 @@ function paintDl() {
       c.onclick = () => qat.dl.cancel(d.id)
       row.append(p, c)
     } else if (d.state === 'completed') {
-      const o = mk('button', 'pop-btn', 'Open')
-      o.onclick = () => { qat.dl.open(d.id); openPop(null) }
+      if (d.scan?.level !== 'dangerous') {
+        const o = mk('button', 'pop-btn', 'Open')
+        o.onclick = () => { qat.dl.open(d.id); openPop(null) }
+        row.append(o)
+      }
       const s = mk('button', 'pop-btn', 'Show')
       s.onclick = () => { qat.dl.show(d.id); openPop(null) }
-      row.append(o, s)
+      row.append(s)
     }
     dlpop.append(row)
   }

@@ -364,6 +364,7 @@ function layout() {
     active()?.view?.setBounds({ x: vtabsW, y: topH, width: leftW, height: height - topH })
     split.view.setBounds({ x: vtabsW + leftW, y: topH, width: contentW - leftW, height: height - topH })
     win.contentView.addChildView(split.view)
+    win.contentView.addChildView(bar)
   } else {
     active()?.view?.setBounds({ x: vtabsW, y: topH, width: contentW, height: height - topH })
   }
@@ -439,12 +440,13 @@ function closeTab(id, record = true) {
   previews.delete(id)
   if (live(tab.q?.view)) { win.contentView.removeChildView(tab.q.view); tab.q.view.webContents.close(); tab.q = null }
   if (tab.view) { block.reset(tab.view.webContents.id); win.contentView.removeChildView(tab.view); tab.view.webContents.close(); tab.view = null }
-  if (id === splitId) splitId = null
+  const wasSplit = id === splitId
+  if (wasSplit) splitId = null
   tabs.delete(id)
   persistSession()
   if (!tabs.size) return newTab()
   if (id === activeId) activate([...tabs.keys()][Math.min(i, tabs.size - 1)])
-  else sendTabs()
+  else { if (wasSplit) layout(); sendTabs() }
 }
 
 function reopenClosedTab() {
@@ -663,7 +665,7 @@ function syncClient() {
   return new GistSync({ token: githubToken, gistId: () => conf('gistId') || '', saveGistId: id => conf('gistId', id), fetch })
 }
 const syncStatus = () => ({ configured: !!githubToken(), gistId: conf('gistId') || '' })
-const settingKeys = new Set(['homePage', 'newTabPage', 'newTabCustom', 'hibernationMinutes', 'memoryMultiplier', 'bookmarksBar', 'scamCheck', 'forceHttps', 'antiFingerprint', 'blockCookieBanners', 'verticalTabs', 'workspaces'])
+const settingKeys = new Set(['homePage', 'newTabPage', 'newTabCustom', 'hibernationMinutes', 'memoryMultiplier', 'bookmarksBar', 'scamCheck', 'offlineScamCheck', 'forceHttps', 'antiFingerprint', 'blockCookieBanners', 'verticalTabs', 'workspaces'])
 
 ipcMain.on('tab:new', (e, url) => newTab(url, false, ctxTab(e)?.incog))
 ipcMain.on('tab:incog', () => newIncognito())
@@ -1005,7 +1007,7 @@ const quickTabs = s => {
     close: i => { const t = [...tabs.values()][i]; if (!t) throw new Error('No tab ' + i); closeTab(t.id) },
   }
 }
-const ai = require('./ai').setup(ipcMain, () => [side?.webContents, ...[...tabs.values()].map(t => t.q?.view?.webContents)], {
+const ai = require('./ai').setup(ipcMain, () => [side?.webContents, ...[...tabs.values()].flatMap(t => [t.q?.view?.webContents, t.url.startsWith('qat://') ? t.view?.webContents : null])], {
   bind: quickTabs,
   wc: () => active()?.view?.webContents,
   list: () => [...tabs.values()].map(t => ({ title: t.title, url: t.url, active: t.id === activeId })),

@@ -2,6 +2,7 @@ const { app, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const put = require('./put');
+const pe = require('./pe-scanner');
 
 const file = () => path.join(app.getPath('userData'), 'downloads.json');
 const active = new Map();
@@ -50,6 +51,16 @@ const attach = (ses, incog, onUpdate) => {
       rec.totalBytes = item.getTotalBytes();
       rec.state = state;
       active.delete(id);
+      if (state === 'completed') {
+        rec.scan = { level: 'scanning', reason: 'Scanning file...' };
+        onUpdate();
+        pe.scanFile(rec.savePath).then((res) => {
+          if (res) rec.scan = res;
+          else delete rec.scan;
+          if (!incog) save();
+          onUpdate();
+        }).catch(() => {});
+      }
       if (!incog) save();
       onUpdate();
     });
@@ -61,7 +72,11 @@ const list = () => load();
 const pause = (id) => active.get(id)?.pause();
 const resume = (id) => active.get(id)?.resume();
 const cancel = (id) => active.get(id)?.cancel();
-const open = (id) => { const r = load().find((x) => x.id === id); if (r?.savePath) shell.openPath(r.savePath); };
+const open = (id) => {
+  const r = load().find((x) => x.id === id);
+  if (r?.scan?.level === 'dangerous') return { blocked: true, reason: r.scan.reason };
+  if (r?.savePath) shell.openPath(r.savePath);
+};
 const show = (id) => { const r = load().find((x) => x.id === id); if (r?.savePath) shell.showItemInFolder(r.savePath); };
 const clear = () => { items = load().filter((r) => r.state === 'progressing' || r.state === 'paused'); save(); };
 

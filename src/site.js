@@ -110,7 +110,7 @@ async function scan(wc, url, ask, done) {
   const tail = t => { t = t.replace(/\s+/g, ' ').trim(); return t.length > 150 ? '...' + t.slice(-150).replace(/^\S*\s/, '') : t }
   const step = (k, v) => { if (k === 'stage' && p.stage !== v) p.peek = ''; p[k] = v; if (k !== 'peek' || Date.now() - tick > 300) { tick = Date.now(); done() } }
   p.job = (async () => {
-    const [page, tlsInfo] = await Promise.all([wc.mainFrame.executeJavaScript(`({ title: document.title, desc: document.querySelector('meta[name=description]')?.content || '', text: (document.body?.innerText || '').replace(/\\s+/g, ' ').slice(0, 1500), password: !!document.querySelector('input[type=password]'), card: !!document.querySelector('input[autocomplete^=cc-], input[name*=card i], input[name*=cvv i]'), forms: [...document.forms].map(f => { try { return new URL(f.action).hostname } catch { return '' } }).filter(x => x && x !== location.hostname).slice(0, 5), links: [...new Set([...document.links].map(a => a.hostname))].length })`),
+    const [page, tlsInfo] = await Promise.all([wc.mainFrame.executeJavaScript(`({ title: document.title, desc: document.querySelector('meta[name=description]')?.content || '', text: (document.body?.innerText || '').replace(/\\s+/g, ' ').slice(0, 1500), password: !!document.querySelector('input[type=password]'), card: !!document.querySelector('input[autocomplete^=cc-], input[name*=card i], input[name*=cvv i]'), forms: [...document.forms].map(f => { try { return new URL(f.action).hostname } catch { return '' } }).filter(x => x && x !== location.hostname).slice(0, 5), execLinks: [...document.links].filter(a => /\\.(exe|msi|bat|cmd|ps1|vbs|scr|hta|apk)(\\?|$)/i.test(a.href)).length, links: [...new Set([...document.links].map(a => a.hostname))].length })`),
       /^https:/.test(url) ? handshake(h, +new URL(url).port || 443).catch(() => null) : null])
     const age = tlsInfo && Math.round((Date.now() - tlsInfo.cert.from) / DAY)
     const facts = { url, host: h, punycode: /(^|\.)xn--/.test(h), ipHost: /^[\d.]+$/.test(h), https: /^https:/.test(url), certIssuer: tlsInfo?.cert.issuerOrg, certAgeDays: age, wellKnown: known(h), ...page }
@@ -121,7 +121,9 @@ async function scan(wc, url, ask, done) {
       if (d.text && /<think>(?![\s\S]*<\/think>)/.test(said += d.text)) { p.stage === 'Thinking' || step('stage', 'Thinking'); step('peek', tail(said.split('<think>').pop())) }
       else if (d.text) { const w = said.match(/"reason"\s*:\s*"([^"]*)/)?.[1]; p.stage === 'Writing its verdict' || step('stage', 'Writing its verdict'); w && step('peek', w) }
     })
-    const r = JSON.parse(out.match(/\{[\s\S]*\}/)[0])
+    const m = out.match(/\{[\s\S]*\}/)
+    if (!m) throw new Error('Could not parse AI verdict')
+    const r = JSON.parse(m[0])
     seen.set(k, { level: ['safe', 'suspicious', 'dangerous'].includes(r.level) ? r.level : 'safe', reason: String(r.reason || '').slice(0, 200), at: Date.now() })
     save()
   })().catch(e => failed.set(k, { at: Date.now(), reason: e.name === 'AbortError' ? 'The AI took over a minute' : e.message })).finally(() => { pending.delete(k); done() })

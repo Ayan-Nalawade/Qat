@@ -13,7 +13,18 @@ function card(id) {
     '<div class="actions"><button type="button" class="pill test">Test connection</button><button type="button" class="pill primary save">Save</button><span class="note"></span></div></div>'
   const q = s => el.querySelector(s), note = q('.note')
   const say = (t, bad) => { note.textContent = t; note.className = 'note' + (bad ? ' bad' : '') }
-  const fill = () => { const c = cfg.providers[id]; q('.base').value = c.base; q('.model').value = c.model; q('.key').value = ''; q('.key').placeholder = c.hasKey ? 'Saved' : 'Paste API key'; q('.st').textContent = c.hasKey ? 'Key saved' : id === 'custom' ? 'No key needed for local' : 'No key'; q('.st').className = 'st' + (c.hasKey ? ' ok' : '') }
+  const fill = () => {
+    const c = cfg.providers[id], st = q('.st')
+    q('.base').value = c.base; q('.model').value = c.model; q('.key').value = ''; q('.key').placeholder = c.hasKey ? 'Saved' : 'Paste API key'
+    if (id === 'local') {
+      const ready = !!(c.hasKey || c.ready)
+      st.textContent = ready ? 'Ready' : 'Not downloaded'
+      st.className = 'st' + (ready ? ' ok' : '')
+    } else {
+      st.textContent = c.hasKey ? 'Key saved' : id === 'custom' ? 'No key needed for local' : 'No key'
+      st.className = 'st' + (c.hasKey ? ' ok' : '')
+    }
+  }
   const save = async key => { cfg = await qat.ai.save({ provider: cfg.provider, id, base: q('.base').value, model: q('.model').value, key }); fill() }
   const run = f => async () => { try { await f() } catch (e) { say(msgOf(e), true) } }
   q('summary b').textContent = cfg.providers[id].name
@@ -59,11 +70,11 @@ const scam = $('#scam')
 qat.scam.get().then(v => scam.checked = v)
 scam.onchange = async () => { scam.checked = await qat.scam.set(scam.checked) }
 
-const cfgToggles = [['#anti-fp', 'antiFingerprint'], ['#cookie-banners', 'blockCookieBanners'], ['#vtabs', 'verticalTabs']]
+const cfgToggles = [['#offline-scam', 'offlineScamCheck', true], ['#anti-fp', 'antiFingerprint'], ['#cookie-banners', 'blockCookieBanners'], ['#vtabs', 'verticalTabs']]
 qat.settings.get().then(s => {
-  for (const [sel, key] of cfgToggles) {
+  for (const [sel, key, def] of cfgToggles) {
     const el = $(sel)
-    el.checked = !!s[key]
+    el.checked = def ? s[key] !== false : !!s[key]
     el.onchange = () => qat.settings.set({ [key]: el.checked })
   }
 })

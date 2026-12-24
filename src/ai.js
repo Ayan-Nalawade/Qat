@@ -2,6 +2,7 @@ const { app, safeStorage } = require('electron')
 const fs = require('fs')
 const path = require('path')
 const put = require('./put')
+const scamModel = require('./scam-model')
 
 const { run } = require('./agent')
 const PROVIDERS = {
@@ -17,17 +18,17 @@ const lock = k => safeStorage.isEncryptionAvailable() ? { key: safeStorage.encry
 const unlock = p => { try { return !p.key ? '' : p.enc ? safeStorage.decryptString(Buffer.from(p.key, 'base64')) : p.key } catch { return '' } }
 
 function conf(id) {
-  const s = read().providers?.[id] || {}, d = PROVIDERS[id]
+  const s = read().providers?.[id] || {}, d = PROVIDERS[id] || PROVIDERS.nvidia
   return { base: s.base || d.base, model: s.model || d.model, key: unlock(s) }
 }
 
 function pub() {
-  const providers = {}
+  const providers = {}, cur = read().provider
   for (const id in PROVIDERS) { const c = conf(id); providers[id] = { name: PROVIDERS[id].name, defBase: PROVIDERS[id].base, base: c.base, model: c.model, hasKey: !!c.key } }
-  return { provider: read().provider || 'nvidia', providers, version: app.getVersion() }
+  return { provider: PROVIDERS[cur] ? cur : 'nvidia', providers, version: app.getVersion() }
 }
 
-const headers = (id, c) => ({ 'Content-Type': 'application/json', ...(c.key && { Authorization: 'Bearer ' + c.key }), ...PROVIDERS[id].headers })
+const headers = (id, c) => ({ 'Content-Type': 'application/json', ...(c.key && { Authorization: 'Bearer ' + c.key }), ...PROVIDERS[id]?.headers })
 
 function setup(ipcMain, ui, browser) {
   const runs = new Map()
@@ -91,10 +92,20 @@ function setup(ipcMain, ui, browser) {
   return { stop: sideOnly => runs.forEach(a => (!sideOnly || !a.quick) && a.abort()) } // the page's stop pill is the sidebar's, quick asks have their own button
 }
 
-const ready = () => { const id = pub().provider; return id === 'custom' || !!conf(id).key }
+const useBuiltInScam = () => read().offlineScamCheck !== false
+const ready = () => { const id = pub().provider; return useBuiltInScam() || id === 'custom' || !!conf(id).key }
 const plain = new Set() // models that reject reasoning_effort
+
 async function ask(messages, on = () => {}) {
-  const id = pub().provider, c = conf(id), ac = new AbortController(), t = setTimeout(() => ac.abort(), 60000)
+  const id = pub().provider, c = conf(id)
+  if (useBuiltInScam() || (id !== 'custom' && !c.key)) {
+    const userMsg = messages.find(m => m.role === 'user') || messages[messages.length - 1]
+    const match = String(userMsg?.content || '').match(/<page>([\s\S]*?)<\/page>/)
+    const facts = match ? JSON.parse(match[1]) : {}
+    const res = await scamModel.classify(facts)
+    return JSON.stringify(res)
+  }
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 60000)
   const go = low => fetch(c.base + '/chat/completions', { method: 'POST', headers: headers(id, c), signal: ac.signal, body: JSON.stringify({ model: c.model, messages, temperature: 0, max_tokens: 1500, stream: true, ...(low && { reasoning_effort: 'low' }) }) })
   try {
     let r = await go(!plain.has(c.model))
@@ -125,5 +136,5 @@ async function ask(messages, on = () => {}) {
   } finally { clearTimeout(t); ac.abort() }
 }
 
-ask.model = () => conf(pub().provider).model
+ask.model = () => useBuiltInScam() ? 'Qat Built-in Scam Checker' : conf(pub().provider).model
 module.exports = { setup, ask, ready }
