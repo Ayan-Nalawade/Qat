@@ -46,6 +46,7 @@ function renderTabs() {
     el.className = 'v-tab' + (t.id === state.activeId ? ' on' : '') + (t.sleeping ? ' sleep' : '')
     el.title = t.title || t.url || 'New Tab'
     el.onclick = () => qat.activateTab(t.id)
+    el.oncontextmenu = e => { e.preventDefault(); qat.tabMenu(t.id) }
 
     const img = document.createElement('img')
     img.className = 'v-fav'

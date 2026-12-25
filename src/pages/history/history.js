@@ -29,5 +29,7 @@ function draw() {
 }
 
 $('#q').oninput = () => { shown = 200; draw() }
+$('#exp').onclick = () => qat.hist.export()
+$('#prune').onclick = async () => { if (!confirm('Delete history older than 30 days?')) return; await qat.hist.prune(30); all = await qat.hist.list(); draw() }
 $('#clear').onclick = async () => { if (!confirm('Clear all of your browsing history? This can\'t be undone.')) return; await qat.hist.clear(); all = []; draw() }
 qat.hist.list().then(h => { all = h; draw() })

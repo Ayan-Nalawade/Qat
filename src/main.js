@@ -140,22 +140,27 @@ function shortcut(input) {
   else if (c && input.shift && !input.alt && k === 't') reopenClosedTab()
   else if (c && !input.shift && !input.alt && k === 't') newTab(undefined, false, active()?.incog)
   else if (c && input.shift && !input.alt && k === 'n') newIncognito()
-  else if (c && k === 'w') closeTab(activeId)
-  else if (c && k === 'l') focusOmnibox()
+  else if ((c && k === 'w') || (c && k === 'f4')) closeTab(activeId)
+  else if ((c && k === 'l') || (input.alt && k === 'd')) focusOmnibox()
   else if (c && k === 'd') star()
+  else if (c && input.shift && k === 'o') newTab('qat://bookmarks', false, active()?.incog ?? isIncogWin)
   else if (c && !input.shift && !input.alt && k === 'h') newTab('qat://history', false, active()?.incog ?? isIncogWin)
   else if (c && !input.shift && k === 'j') newTab('qat://downloads', false, active()?.incog ?? isIncogWin)
   else if (c && input.shift && k === 'delete') newTab('qat://clear-data', false, active()?.incog ?? isIncogWin)
   else if (c && input.shift && k === 'b') { conf('bookmarksBar', conf('bookmarksBar') === false); sendBm() }
-  else if ((c && k === 'r') || k === 'f5') { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.reload() }
+  else if ((c && k === 'r') || k === 'f5') { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) (input.shift ? wc.reloadIgnoringCache() : wc.reload()) }
   else if (c && k === 'tab') cycle(input.shift ? -1 : 1)
+  else if (c && /^[1-9]$/.test(k)) { const ids = [...tabs.keys()]; const i = k === '9' ? ids.length - 1 : +k - 1; if (ids[i]) activate(ids[i]) }
   else if (input.alt && k === 'arrowleft') { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.navigationHistory.goBack() }
   else if (input.alt && k === 'arrowright') { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.navigationHistory.goForward() }
   else if (input.alt && k === 'home') { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.loadURL(homeUrl()).catch(() => {}) }
-  else if (c && input.shift && k === 'i') { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.toggleDevTools() }
+  else if ((c && input.shift && k === 'i') || k === 'f12') { const wc = active()?.view?.webContents; if (wc && !wc.isDestroyed()) wc.toggleDevTools() }
   else if (c && k === 'f') toBar('find:open')
+  else if ((c && k === 'g') || k === 'f3') toBar('find:step', !input.shift)
+  else if (c && k === 'u') viewSource()
   else if (c && k === 'p') printPage()
   else if (c && k === 's') savePage()
+  else if (input.shift && k === 'escape') newTab('qat://tasks', false, active()?.incog ?? isIncogWin)
   else if (c && (k === '=' || k === '+')) zoom(1)
   else if (c && k === '-') zoom(-1)
   else if (c && k === '0') zoom(0)
@@ -688,7 +693,7 @@ ipcMain.on('tab:new', (e, url) => newTab(url, false, ctxTab(e)?.incog))
 ipcMain.on('tab:incog', () => newIncognito())
 ipcMain.on('tab:close', (e, id) => closeTab(id))
 ipcMain.on('tab:activate', (e, id) => activate(id))
-const barTab = (e, id) => e.sender === bar?.webContents ? tabs.get(id) : null
+const barTab = (e, id) => (e.sender === bar?.webContents || e.sender === vtabs?.webContents) ? tabs.get(id) : null
 ipcMain.on('tab:menu', (e, id) => barTab(e, id) && showTabMenu(id))
 ipcMain.on('tab:mute', (e, id) => barTab(e, id) && toggleMute(id))
 ipcMain.on('tab:pin', (e, id) => barTab(e, id) && togglePin(id))

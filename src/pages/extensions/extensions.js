@@ -27,7 +27,7 @@ async function draw() {
 qat.profiles().then(p => { $('#prof').replaceChildren(...p.map(x => Object.assign(document.createElement('option'), { value: x.dir, textContent: x.name }))); $('#prof').hidden = $('#imp').hidden = !p.length })
 $('#imp').onclick = async () => {
   say('Importing...')
-  try { const errs = await qat.ext.import($('#prof').value); errs.length ? say("Some didn't load: " + errs.join('; '), true) : say('Done') } catch { say('That Chrome profile has no extensions', true) }
+  try { const errs = await qat.ext.import($('#prof').value); errs.length ? say("Skipped incompatible extensions: " + errs.join('; '), true) : say('Done') } catch { say('That Chrome profile has no extensions', true) }
   draw()
 }
 $('#load').onclick = async () => { const err = await qat.ext.load(); if (err) say(err, true); draw() }

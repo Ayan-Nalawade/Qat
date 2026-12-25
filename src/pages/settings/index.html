@@ -28,8 +28,38 @@
       <input id="deep" class="sw" type="checkbox">
     </label>
     <label class="item">
-      <span class="txt"><b>Scam check</b><small>Your AI looks at sites Qat doesn't know and flags scams. Needs an AI key.</small></span>
+      <span class="txt"><b>Scam check</b><small>Checks sites Qat doesn't know for scams and phishing.</small></span>
       <input id="scam" class="sw" type="checkbox">
+    </label>
+    <label class="item">
+      <span class="txt"><b>Force HTTPS</b><small>Upgrade known non-local HTTP sites to HTTPS automatically.</small></span>
+      <input id="force-https" class="sw" type="checkbox">
+    </label>
+    <label class="item">
+      <span class="txt"><b>Show bookmarks bar</b><small>Always show the bookmarks bar below tabs (Ctrl+Shift+B).</small></span>
+      <input id="bm-bar" class="sw" type="checkbox">
+    </label>
+    <label class="item">
+      <span class="txt"><b>Home page</b><small>Opened when clicking the Home button or pressing Alt+Home.</small></span>
+      <input id="home-url" class="ctl" type="url" placeholder="https://www.google.com" style="width:240px;flex:none">
+    </label>
+    <label class="item">
+      <span class="txt"><b>New tab page</b><small>Choose what opens in a new tab.</small></span>
+      <select id="ntp" class="ctl">
+        <option value="home">Home page</option>
+        <option value="bookmarks">Bookmarks</option>
+        <option value="history">History</option>
+        <option value="blank">Blank page</option>
+        <option value="custom">Custom URL</option>
+      </select>
+    </label>
+    <label class="item" id="ntp-custom-row" hidden>
+      <span class="txt"><b>Custom new tab URL</b></span>
+      <input id="ntp-custom" class="ctl" type="url" placeholder="https://example.com" style="width:240px;flex:none">
+    </label>
+    <label class="item">
+      <span class="txt"><b>Tab sleep timeout</b><small>Minutes before inactive background tabs sleep to save RAM.</small></span>
+      <input id="sleep-min" class="ctl" type="number" min="1" max="1440" style="width:88px;flex:none">
     </label>
     <label class="item">
       <span class="txt"><b>Built-in offline scam checker</b><small>Runs a fast local ML classifier with zero lag. Turn off to use your AI provider instead.</small></span>
@@ -61,6 +91,14 @@
     <div class="item">
       <span class="txt"><b>Clear browsing data</b><small>Erase history, cookies, cache, and site data.</small></span>
       <button type="button" class="pill" data-open="qat://clear-data">Open</button>
+    </div>
+    <div class="item">
+      <span class="txt"><b>Site safety history</b><small>Review cached verdicts from Qat's safety scanner.</small></span>
+      <button type="button" class="pill" data-open="qat://safety">Open</button>
+    </div>
+    <div class="item">
+      <span class="txt"><b>Task manager</b><small>Inspect per-process CPU and memory usage.</small></span>
+      <button type="button" class="pill" data-open="qat://tasks">Open</button>
     </div>
   </div>
   <div class="box">

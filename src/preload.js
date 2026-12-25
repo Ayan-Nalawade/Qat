@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('qat', {
   toggleSide: send('side:toggle'), shield: send('shield:toggle'), shieldInfo: () => ipcRenderer.invoke('shield:info'), setBlock: v => ipcRenderer.invoke('block:set-bar', v), setScam: v => ipcRenderer.invoke('scam:set-bar', v), blockList: () => ipcRenderer.invoke('block:list'),
   star: send('star:toggle'), strip: send('bar:strip'), extOpen: send('ext:popup'), extPin: send('ext:pin'), extToggle: id => ipcRenderer.invoke('ext:toggle-bar', id), extOptions: send('ext:options-bar'), menu: send('menu'), barHeight: send('bar:height'),
   reader: () => ipcRenderer.invoke('reader:toggle'), print: send('page:print'), savePage: send('page:save'), viewSource: send('page:source'),
-  find: { start: (q, opts) => ipcRenderer.invoke('find:start', q, opts), next: (q, fwd) => ipcRenderer.invoke('find:next', q, fwd), stop: () => ipcRenderer.invoke('find:stop') },
+  find: { start: send('find:start'), next: send('find:next'), stop: send('find:stop') },
   match: q => ipcRenderer.invoke('omni:match', q), search: q => ipcRenderer.invoke('omni:search', q), sleepAll: send('mem:sleep-all'), ready: send('ui:ready'),
   minimize: send('win:min'), maximize: send('win:max'), close: send('win:close'),
   ai: { settings: () => ipcRenderer.invoke('ai:settings'), save: o => ipcRenderer.invoke('ai:save', o), models: id => ipcRenderer.invoke('ai:models', id), pick: o => ipcRenderer.invoke('ai:pick', o), chat: (rid, messages, agent, quick) => ipcRenderer.send('ai:chat', { rid, messages, agent, quick }), stop: rid => ipcRenderer.send('ai:stop', rid), pdf: b => ipcRenderer.invoke('ai:pdf', b) },

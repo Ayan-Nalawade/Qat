@@ -132,6 +132,14 @@ $('#imp').onclick = async () => {
   try { const n = await qat.bm.import($('#prof').value); note.textContent = n ? 'Imported ' + n + ' bookmarks' : 'Nothing new to import' } catch { note.textContent = 'That Chrome profile has no bookmarks file' }
   draw()
 }
+$('#imp-html').onclick = async () => {
+  const r = await qat.bm.importHtml()
+  if (!r?.canceled) { note.textContent = `Imported ${r.count} of ${r.found} bookmarks`; draw() }
+}
+$('#exp-html').onclick = async () => {
+  const r = await qat.bm.exportHtml()
+  if (!r?.canceled) note.textContent = `Exported ${r.count} bookmarks`
+}
 $('#q').oninput = draw
 draw()
 

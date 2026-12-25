@@ -27,8 +27,29 @@ function info(e) {
   return { id: e.id, name: t(m.name), version: m.version, description: t(m.description), on: e.on, pin: !!e.pin, error: e.error || '', icon: img, popup: page((m.action || m.browser_action)?.default_popup), options: page(m.options_ui?.page || m.options_page) }
 }
 
+const BAD_KEYS = ['app', 'side_panel', 'tts_engine', 'file_browser_handlers', 'input_components', 'chrome_url_overrides']
+const BAD_PERMS = new Set(['sidePanel', 'nativeMessaging', 'offscreen', 'vpnProvider', 'fileSystemProvider', 'platformKeys', 'certificateProvider', 'documentScan', 'enterprise.platformKeys', 'enterprise.deviceAttributes', 'enterprise.hardwarePlatform'])
+
+function checkCompat(p) {
+  let m
+  try { m = JSON.parse(fs.readFileSync(path.join(p, 'manifest.json'), 'utf8')) } catch { return 'missing or invalid manifest.json' }
+  const label = m.name && !/^__MSG_/.test(m.name) ? m.name : path.basename(String(p))
+  if (m.manifest_version !== 2 && m.manifest_version !== 3) return `${label}: unsupported manifest version (${m.manifest_version})`
+  if (m.minimum_chrome_version) {
+    const req = parseInt(String(m.minimum_chrome_version), 10), cur = parseInt(process.versions.chrome || '0', 10)
+    if (cur && req > cur) return `${label}: requires Chrome ${m.minimum_chrome_version} (Qat has ${process.versions.chrome})`
+  }
+  const badKey = BAD_KEYS.find(k => m[k])
+  if (badKey) return `${label}: uses unsupported feature "${badKey}"`
+  const badPerm = (m.permissions || []).find(x => typeof x === 'string' && BAD_PERMS.has(x))
+  if (badPerm) return `${label}: requires unsupported permission "${badPerm}"`
+  return null
+}
+
 async function add(p) {
   if (!p) return 'No folder selected'
+  const bad = checkCompat(p)
+  if (bad) return 'Incompatible - ' + bad
   try {
     const e = await load(p), prev = list.find(x => x.id === e.id)
     list = list.filter(x => x.id !== e.id)
@@ -72,6 +93,8 @@ module.exports = {
     const errs = []
     for (const f of found) {
       if (list.some(x => x.id === f.id)) continue
+      const bad = checkCompat(f.path)
+      if (bad) { errs.push('Incompatible - ' + bad); continue }
       const to = path.join(dir(), f.id)
       try {
         fs.cpSync(f.path, to, { recursive: true })
@@ -82,5 +105,6 @@ module.exports = {
     }
     return errs
   },
+  checkCompat,
   dir,
 }

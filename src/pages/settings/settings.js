@@ -70,13 +70,23 @@ const scam = $('#scam')
 qat.scam.get().then(v => scam.checked = v)
 scam.onchange = async () => { scam.checked = await qat.scam.set(scam.checked) }
 
-const cfgToggles = [['#offline-scam', 'offlineScamCheck', true], ['#anti-fp', 'antiFingerprint', true], ['#cookie-banners', 'blockCookieBanners', true], ['#vtabs', 'verticalTabs']]
+const cfgToggles = [['#offline-scam', 'offlineScamCheck', true], ['#force-https', 'forceHttps', true], ['#bm-bar', 'bookmarksBar', true], ['#anti-fp', 'antiFingerprint', true], ['#cookie-banners', 'blockCookieBanners', true], ['#vtabs', 'verticalTabs']]
 qat.settings.get().then(s => {
   for (const [sel, key, def] of cfgToggles) {
     const el = $(sel)
     el.checked = def ? s[key] !== false : !!s[key]
     el.onchange = () => qat.settings.set({ [key]: el.checked })
   }
+  const home = $('#home-url'), ntp = $('#ntp'), customRow = $('#ntp-custom-row'), custom = $('#ntp-custom'), sleep = $('#sleep-min')
+  home.value = s.homePage || ''
+  home.onchange = () => qat.settings.set({ homePage: home.value.trim() })
+  ntp.value = s.newTabPage || 'home'
+  custom.value = s.newTabCustom || ''
+  customRow.hidden = ntp.value !== 'custom'
+  ntp.onchange = () => { customRow.hidden = ntp.value !== 'custom'; qat.settings.set({ newTabPage: ntp.value }) }
+  custom.onchange = () => qat.settings.set({ newTabCustom: custom.value.trim() })
+  sleep.value = s.hibernationMinutes ?? 3
+  sleep.onchange = () => qat.settings.set({ hibernationMinutes: Math.max(1, Math.min(1440, +sleep.value || 3)) })
 })
 document.querySelectorAll('[data-open]').forEach(b => { b.onclick = () => qat.newTab(b.dataset.open) })
 

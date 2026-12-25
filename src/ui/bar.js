@@ -6,16 +6,40 @@ let state = { tabs: [], activeId: null }
 const X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>'
 const HAT = '<svg class="incog" viewBox="0 0 24 24"><path d="M3.5 11.5 9 9l2.2-3.2h1.6L15 9l5.5 2.5-1.2 3.1c-.6 1.5-2 2.4-3.6 2.4h-7.4c-1.6 0-3-.9-3.6-2.4z"/><circle cx="9.3" cy="13.2" r="1.25"/><circle cx="14.7" cy="13.2" r="1.25"/></svg>'
 
+const GROUP_COLORS = { red: '#ff6b6b', orange: '#ffa94d', yellow: '#ffd43b', green: '#51cf66', blue: '#4dabf7', purple: '#b197fc', pink: '#f783ac' }
+const MUTE_ICO = '<svg class="mute" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/></svg>'
+const tabPreview = $('#tab-preview')
+let prevT = 0
+const hidePrev = () => { clearTimeout(prevT); tabPreview.hidden = true; fit() }
+
 function tabEl(t) {
   const el = document.createElement('div')
-  el.className = 'tab' + (t.id === state.activeId ? ' lg active' : '') + (t.sleeping ? ' sleeping' : '') + (t.ai ? ' ai' : '') + (t.incog ? ' incog' : '')
+  el.className = 'tab' + (t.id === state.activeId ? ' lg active' : '') + (t.sleeping ? ' sleeping' : '') + (t.ai ? ' ai' : '') + (t.incog ? ' incog' : '') + (t.pinned ? ' pinned' : '')
   el.title = t.ai ? t.title + ' (Qat is working in this tab)' : t.incog ? t.title + ' (Incognito)' : t.title
   if (t.id === state.activeId && document.body.dataset.tone) el.dataset.tone = document.body.dataset.tone // new node, keep the tone until the next frame
-  el.innerHTML = (t.loading ? '<i class="spin"></i>' : t.favicon && !t.incog ? '<img class="fav" alt="">' : t.incog ? HAT : '<i class="dot"></i>') + '<span class="title"></span><button class="x" title="Close tab">' + X + '</button>'
+  const grp = t.groupId && GROUP_COLORS[t.groupId] ? `<i class="grp" style="background:${GROUP_COLORS[t.groupId]}"></i>` : ''
+  el.innerHTML = grp + (t.loading ? '<i class="spin"></i>' : t.favicon && !t.incog ? '<img class="fav" alt="">' : t.incog ? HAT : '<i class="dot"></i>') + '<span class="title"></span>' + (t.muted ? MUTE_ICO : '') + '<button class="x" title="Close tab">' + X + '</button>'
   el.querySelector('.title').textContent = t.title
   const img = el.querySelector('img')
   if (img) { img.src = t.favicon; img.onerror = () => img.replaceWith(Object.assign(document.createElement('i'), { className: 'dot' })) }
-  el.onmousedown = e => { if (e.button === 1) { e.preventDefault(); qat.closeTab(t.id) } else if (e.button === 0 && !e.target.closest('.x')) qat.activateTab(t.id) }
+  el.onmousedown = e => { hidePrev(); if (e.button === 1) { e.preventDefault(); qat.closeTab(t.id) } else if (e.button === 0 && !e.target.closest('.x')) qat.activateTab(t.id) }
+  el.oncontextmenu = e => { e.preventDefault(); hidePrev(); qat.tabMenu(t.id) }
+  el.onpointerenter = () => {
+    clearTimeout(prevT)
+    if (t.id === state.activeId || t.sleeping || popBtn) return
+    prevT = setTimeout(async () => {
+      const data = await qat.previewTab(t.id).catch(() => null)
+      if (!data || popBtn || !el.matches(':hover')) return
+      tabPreview.replaceChildren(Object.assign(mk('img'), { src: data, alt: '' }), mk('b', '', t.title || 'Tab'), mk('small', '', t.url || ''))
+      const r = el.getBoundingClientRect()
+      tabPreview.style.top = r.bottom + 6 + 'px'
+      tabPreview.style.left = Math.max(8, Math.min(r.left, innerWidth - 248)) + 'px'
+      tabPreview.dataset.tone = document.body.dataset.tone || 'dark'
+      tabPreview.hidden = false
+      fit()
+    }, 450)
+  }
+  el.onpointerleave = hidePrev
   el.querySelector('.x').onclick = () => qat.closeTab(t.id)
   return el
 }
@@ -29,7 +53,7 @@ function render() {
   const cur = visTabs.find(t => t.id === state.activeId) || state.tabs.find(t => t.id === state.activeId) || state.tabs[0] || { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, shield: false, blocked: 0, zoom: 100 }
   let moved = false
   visTabs.forEach((t, i) => { // rebuild tabs only on change; full rebuilds restart spinners and refetch favicons
-    const sig = [t.title, t.loading, t.favicon, t.sleeping, t.ai, t.incog, t.id === state.activeId].join('\n')
+    const sig = [t.title, t.loading, t.favicon, t.sleeping, t.ai, t.incog, t.pinned, t.muted, t.groupId, t.id === state.activeId].join('\n')
     let el = tabEls.get(t.id)
     if (el?.sig !== sig) { const n = tabEl(t); el?.replaceWith(n); el = n; el.sig = sig; tabEls.set(t.id, el); moved = true }
     if (tabsEl.children[i] !== el) { tabsEl.insertBefore(el, tabsEl.children[i] || null); moved = true }
@@ -100,7 +124,7 @@ function show(list) {
 // the bar view grows while a popup is open so it can hang over the page
 const fit = () => qat.barHeight(Math.max(BH, ...[...document.querySelectorAll('.pop:not([hidden])')].map(p => Math.ceil(p.getBoundingClientRect().bottom) + 16)))
 
-const menu = $('#menu'), mbtn = $('#menu-btn'), extmenu = $('#extmenu'), fold = $('#bmfold'), sitepop = $('#sitepop'), starpop = $('#starpop'), wspop = $('#wspop'), transpop = $('#transpop'), dlpop = $('#dlpop'), permpop = $('#permpop'), pwpop = $('#pwpop'), pops = [menu, extmenu, fold, sitepop, starpop, wspop, transpop, dlpop, permpop, pwpop]
+const menu = $('#menu'), mbtn = $('#menu-btn'), extmenu = $('#extmenu'), fold = $('#bmfold'), sitepop = $('#sitepop'), starpop = $('#starpop'), wspop = $('#wspop'), transpop = $('#transpop'), dlpop = $('#dlpop'), permpop = $('#permpop'), pwpop = $('#pwpop'), shieldpop = $('#shieldpop'), findpop = $('#findpop'), pops = [menu, extmenu, fold, sitepop, starpop, wspop, transpop, dlpop, permpop, pwpop, shieldpop, findpop]
 const mk = (tag, cls, txt) => Object.assign(document.createElement(tag), { className: cls || '', textContent: txt || '' })
 let popBtn = null
 
@@ -313,6 +337,20 @@ function paintSite() {
     n.ontoggle = fit
     sitepop.append(n)
   }
+  if (d.url && /^https?:/.test(d.url) && !d.incog) {
+    sitepop.append(mk('hr'))
+    const mkTog = (label, val, onChg) => {
+      const r = mk('label', 'srow')
+      const cb = Object.assign(mk('input'), { type: 'checkbox', checked: !!val })
+      cb.onchange = () => onChg(cb.checked)
+      r.append(mk('span', '', label), cb)
+      return r
+    }
+    sitepop.append(
+      mkTog('JavaScript', d.javascript !== false, async v => { siteData = { ...siteData, javascript: await qat.site.setJs(v) } }),
+      mkTog('Block 3rd-party cookies', !!d.cookiePolicy?.blockThirdParty, async v => { siteData = { ...siteData, cookiePolicy: await qat.site.setCookiePolicy(v) } })
+    )
+  }
   if (d.permissions && Object.keys(d.permissions).length) {
     sitepop.append(mk('hr'))
     for (const [k, v] of Object.entries(d.permissions)) {
@@ -384,7 +422,7 @@ omni.addEventListener('keydown', e => {
 })
 omni.addEventListener('focus', () => omni.select())
 omni.addEventListener('blur', () => { seq++; clearTimeout(gt); show([]); state.activeId && render() })
-addEventListener('mousedown', e => { if (e.target === document.body || e.target === document.documentElement) omni.blur(); if (popBtn && !e.target.closest('.pop, #menu-btn, #ext-more, .bmf, #site, #star, #ws-btn, #trans-btn, #dl-btn')) openPop(null) })
+addEventListener('mousedown', e => { if (e.target === document.body || e.target === document.documentElement) omni.blur(); if (popBtn && !e.target.closest('.pop, #menu-btn, #ext-more, .bmf, #site, #star, #shield, #ws-btn, #trans-btn, #dl-btn')) openPop(null) })
 async function openStar() {
   if (!starpop.hidden && popBtn === $('#star')) return openPop(null)
   const d = await qat.bm.state()
@@ -430,12 +468,61 @@ async function openStar() {
   titleIn.focus()
   titleIn.select()
 }
+let findQ = '', findIn = null, findCount = null
+function openFind() {
+  if (!findpop.firstChild) {
+    findIn = Object.assign(mk('input', 'pop-in'), { placeholder: 'Find in page' })
+    findCount = mk('span', 'find-n', '')
+    const prev = mk('button', 'pop-btn', '↑'), next = mk('button', 'pop-btn', '↓'), x = mk('button', 'pop-btn', '×')
+    findIn.oninput = () => { findQ = findIn.value; qat.find.start(findQ); if (!findQ) findCount.textContent = '' }
+    findIn.onkeydown = e => {
+      if (e.key === 'Enter') { e.preventDefault(); qat.find.next(findQ, !e.shiftKey) }
+      else if (e.key === 'Escape') { e.preventDefault(); qat.find.stop(); openPop(null) }
+    }
+    prev.onclick = () => findQ && qat.find.next(findQ, false)
+    next.onclick = () => findQ && qat.find.next(findQ, true)
+    x.onclick = () => { qat.find.stop(); openPop(null) }
+    const row = mk('div', 'pop-row')
+    row.append(findIn, findCount, prev, next, x)
+    findpop.append(row)
+  }
+  if (findpop.hidden) openPop(findpop, $('#menu-btn'))
+  findIn.focus(); findIn.select()
+}
+qat.on('find:open', openFind)
+qat.on('find:step', fwd => { if (findpop.hidden) openFind(); else if (findQ) qat.find.next(findQ, fwd) })
+qat.on('find:result', r => { if (findCount) findCount.textContent = r.matches ? `${r.activeMatch}/${r.matches}` : (findQ ? '0/0' : '') })
+
+async function openShield() {
+  if (!shieldpop.hidden && popBtn === $('#shield')) return openPop(null)
+  const [info, list] = await Promise.all([qat.shieldInfo(), qat.blockList()])
+  if (!info) return
+  shieldpop.innerHTML = ''
+  const tog = mk('button', 'pop-btn' + (info.enabled ? ' pri' : ''), info.enabled ? 'Enabled on this site' : 'Paused on this site')
+  tog.onclick = () => { qat.shield(); openPop(null) }
+  const deepRow = mk('label', 'pop-chk'), deepCb = Object.assign(mk('input'), { type: 'checkbox', checked: !!info.deep })
+  deepCb.onchange = async () => { deepCb.disabled = true; try { deepCb.checked = await qat.setBlock(deepCb.checked) } finally { deepCb.disabled = false } }
+  deepRow.append(deepCb, 'Deep scan (bigger lists)')
+  const scamRow = mk('label', 'pop-chk'), scamCb = Object.assign(mk('input'), { type: 'checkbox', checked: !!info.scam })
+  scamCb.onchange = async () => { scamCb.checked = await qat.setScam(scamCb.checked) }
+  scamRow.append(scamCb, 'Scam check')
+  shieldpop.append(mk('div', 'pop-hd', 'Ad & tracker blocker'), mk('div', 'pop-sub', `${info.blocked} blocked on this page`), tog, deepRow, scamRow)
+  if (list?.length) {
+    const det = mk('details'), sum = mk('summary', 'pop-sub', `Blocked requests (${list.length})`), box = mk('div', 'bl-list')
+    for (const u of list.slice(0, 60)) box.append(mk('div', '', u))
+    det.append(sum, box); det.ontoggle = fit
+    shieldpop.append(mk('hr'), det)
+  }
+  openPop(shieldpop, $('#shield'))
+}
+
 qat.on('star:open', openStar)
-$('#shield').onclick = qat.shield
+$('#shield').onclick = openShield
 $('#star').onclick = openStar
 $('#back').onclick = qat.back
 $('#forward').onclick = qat.forward
 $('#reload').onclick = qat.reload
+$('#home').onclick = () => qat.menu('home')
 $('#new-tab').onclick = () => qat.newTab()
 $('#mem').onclick = qat.sleepAll
 $('#ai-toggle').onclick = qat.toggleSide
