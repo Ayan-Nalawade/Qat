@@ -87,6 +87,18 @@ qat.settings.get().then(s => {
   custom.onchange = () => qat.settings.set({ newTabCustom: custom.value.trim() })
   sleep.value = s.hibernationMinutes ?? 3
   sleep.onchange = () => qat.settings.set({ hibernationMinutes: Math.max(1, Math.min(1440, +sleep.value || 3)) })
+
+  const glassSlider = $('#glass-level')
+  const glassLabel = $('#glass-val')
+  const formatGlass = val => (val <= 0 ? 'Off' : val + '%')
+  const initialGlass = Number.isFinite(Number(s.glassIntensity)) ? Number(s.glassIntensity) : 100
+  glassSlider.value = initialGlass
+  glassLabel.textContent = formatGlass(initialGlass)
+  glassSlider.oninput = () => {
+    const level = Math.max(0, Math.min(100, Number(glassSlider.value) || 0))
+    glassLabel.textContent = formatGlass(level)
+    qat.settings.set({ glassIntensity: level })
+  }
 })
 document.querySelectorAll('[data-open]').forEach(b => { b.onclick = () => qat.newTab(b.dataset.open) })
 

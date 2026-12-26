@@ -415,10 +415,22 @@ function toggleQuick(open, tab = active()) {
   layout()
   if (!open && live(tab.view)) tab.view.webContents.focus()
 }
+function sendGlass() {
+  const intensity = prefs.glassIntensity(allConf()) / 100
+  toBar('glass:intensity', intensity)
+  send('glass:intensity', intensity)
+  for (const tab of tabs.values()) {
+    if (live(tab.q?.view)) {
+      tab.q.view.webContents.send('glass:intensity', intensity)
+    }
+  }
+}
+
 function showQuick(tab) {
   if (!win || win.isDestroyed() || !live(tab.q?.view)) return
   win.contentView.addChildView(tab.q.view)
   layout()
+  sendGlass()
   quickSnap()
   tab.q.view.webContents.focus()
   tab.q.view.webContents.send('quick:open', { title: tab.title, maxH: Math.round((win.getContentBounds().height - STRIP) * .6) })
@@ -759,7 +771,7 @@ function syncClient() {
   return new GistSync({ token: githubToken, gistId: () => conf('gistId') || '', saveGistId: id => conf('gistId', id), fetch })
 }
 const syncStatus = () => ({ configured: !!githubToken(), gistId: conf('gistId') || '' })
-const settingKeys = new Set(['homePage', 'newTabPage', 'newTabCustom', 'hibernationMinutes', 'memoryMultiplier', 'bookmarksBar', 'scamCheck', 'offlineScamCheck', 'forceHttps', 'httpsOnly', 'forceDarkMode', 'antiFingerprint', 'blockCookieBanners', 'verticalTabs', 'workspaces', 'workspaceRules'])
+const settingKeys = new Set(['homePage', 'newTabPage', 'newTabCustom', 'hibernationMinutes', 'memoryMultiplier', 'bookmarksBar', 'scamCheck', 'offlineScamCheck', 'forceHttps', 'httpsOnly', 'forceDarkMode', 'antiFingerprint', 'blockCookieBanners', 'verticalTabs', 'glassIntensity', 'workspaces', 'workspaceRules'])
 
 ipcMain.on('tab:new', (e, url) => newTab(url, false, ctxTab(e)?.incog))
 ipcMain.on('tab:incog', () => newIncognito())
@@ -886,6 +898,7 @@ qh('settings:set', values => {
   for (const key of settingKeys) if (Object.hasOwn(values || {}, key)) s[key] = values[key]
   writeConf(s)
   if (Object.hasOwn(values || {}, 'scamCheck')) scam = s.scamCheck !== false
+  if (Object.hasOwn(values || {}, 'glassIntensity')) sendGlass()
   if (!!s.verticalTabs !== prevVt) syncVtabs(!!s.verticalTabs)
   else { sendBm(); sendTabs() }
   return { ...s, sync: syncStatus() }
@@ -1012,7 +1025,14 @@ function toggleSide() {
     side.setBackgroundColor('#00000000')
     keys(side.webContents)
     side.webContents.loadFile(path.join(__dirname, 'ui', 'index.html'))
-    side.webContents.once('did-finish-load', () => { send('side', sidebarOpen); sendTabs(); sideAt = 0; sideSnap(); sidebarOpen && side.webContents.focus() })
+    side.webContents.once('did-finish-load', () => {
+      send('side', sidebarOpen)
+      sendTabs()
+      sendGlass()
+      sideAt = 0
+      sideSnap()
+      if (sidebarOpen) side.webContents.focus()
+    })
     win.contentView.addChildView(side)
   }
   layout()
@@ -1171,7 +1191,7 @@ ipcMain.on('tab:workspace', (e, id, wsId) => { const t = tabs.get(id); if (t) { 
 ipcMain.on('win:min', () => win && !win.isDestroyed() && win.minimize())
 ipcMain.on('win:max', () => win && !win.isDestroyed() && (win.isMaximized() ? win.unmaximize() : win.maximize()))
 ipcMain.on('win:close', () => win && !win.isDestroyed() && win.close())
-ipcMain.on('ui:ready', () => { sendTabs(); sendBm(); sendExts() })
+ipcMain.on('ui:ready', () => { sendTabs(); sendBm(); sendExts(); sendGlass() })
 
 const quickTabs = s => {
   const own = () => qTab(s)

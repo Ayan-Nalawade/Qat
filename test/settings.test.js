@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 
 const {
   hostOf, zoomFor, javascriptFor, cookiePolicyFor,
-  homePage, newTabTarget, sleepMilliseconds, memoryBudget,
+  homePage, newTabTarget, sleepMilliseconds, memoryBudget, glassIntensity,
 } = require('../src/browser-settings')
 const { toUrl, forceHttps } = require('../src/navigation')
 
@@ -62,4 +62,12 @@ test('force HTTPS upgrades only known non-local HTTP hosts', () => {
   assert.equal(forceHttps('http://unknown.example/a', known), 'http://unknown.example/a')
   assert.equal(forceHttps('https://github.com/a', known), 'https://github.com/a')
   assert.equal(forceHttps('http://localhost:3000', known), 'http://localhost:3000')
+})
+
+test('liquid glass intensity defaults to 100 and clamps invalid values', () => {
+  assert.equal(glassIntensity({}), 100)
+  assert.equal(glassIntensity({ glassIntensity: 0 }), 0)
+  assert.equal(glassIntensity({ glassIntensity: 45 }), 45)
+  assert.equal(glassIntensity({ glassIntensity: -10 }), 100)
+  assert.equal(glassIntensity({ glassIntensity: 200 }), 100)
 })

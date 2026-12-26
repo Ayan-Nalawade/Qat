@@ -46,5 +46,6 @@ function workspaceFor(cfg, url) {
 }
 const sleepMilliseconds = cfg => bounded(cfg.hibernationMinutes, 1, 1440, 3) * 60000
 const memoryBudget = (cfg, totalBytes) => Math.max(768, totalBytes / 2 ** 20 / 16 * bounded(cfg.memoryMultiplier, .25, 8, 1))
+const glassIntensity = (cfg = {}) => bounded(cfg.glassIntensity, 0, 100, 100)
 
-module.exports = { DEFAULT_HOME, hostOf, homePage, newTabTarget, zoomFor, javascriptFor, cookiePolicyFor, userAgentFor, darkModeFor, workspaceFor, sleepMilliseconds, memoryBudget }
+module.exports = { DEFAULT_HOME, hostOf, homePage, newTabTarget, zoomFor, javascriptFor, cookiePolicyFor, userAgentFor, darkModeFor, workspaceFor, sleepMilliseconds, memoryBudget, glassIntensity }

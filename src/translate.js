@@ -1,73 +1,180 @@
 const LANG_CODES = {
-  english: 'en', spanish: 'es', french: 'fr', german: 'de', italian: 'it',
-  portuguese: 'pt', russian: 'ru', japanese: 'ja', korean: 'ko', chinese: 'zh-CN', zh: 'zh-CN',
-  arabic: 'ar', hindi: 'hi', turkish: 'tr', dutch: 'nl', polish: 'pl',
+  english: 'en',
+  spanish: 'es',
+  french: 'fr',
+  german: 'de',
+  italian: 'it',
+  portuguese: 'pt',
+  russian: 'ru',
+  japanese: 'ja',
+  korean: 'ko',
+  chinese: 'zh-CN',
+  zh: 'zh-CN',
+  arabic: 'ar',
+  hindi: 'hi',
+  turkish: 'tr',
+  dutch: 'nl',
+  polish: 'pl',
 }
+
+const MAX_TEXT_NODES = 3500
+const MAX_CHUNK_ITEMS = 12
+const MAX_CHUNK_ENCODED_LEN = 1600
+const MAX_SINGLE_ENCODED_LEN = 1100
+const BATCH_CONCURRENCY = 2
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 function langCode(lang) {
   const normalized = (lang || 'en').trim().toLowerCase()
   return LANG_CODES[normalized] || (normalized.length <= 5 ? normalized : normalized.slice(0, 2))
 }
 
+function splitLongText(text) {
+  if (encodeURIComponent(text).length <= MAX_SINGLE_ENCODED_LEN) {
+    return [text]
+  }
+
+  const pieces = []
+  const sentences = text.split(/(?<=[.!?。\n])\s+/)
+  let current = ''
+
+  for (const part of sentences) {
+    const candidate = current ? current + ' ' + part : part
+    if (current && encodeURIComponent(candidate).length > MAX_SINGLE_ENCODED_LEN) {
+      pieces.push(current)
+      current = part
+    } else {
+      current = candidate
+    }
+  }
+  if (current) pieces.push(current)
+
+  // Fall back to word boundaries if a single sentence has no punctuation breaks
+  const bounded = []
+  for (const piece of pieces) {
+    if (encodeURIComponent(piece).length <= MAX_SINGLE_ENCODED_LEN) {
+      bounded.push(piece)
+      continue
+    }
+    let line = ''
+    for (const word of piece.split(/\s+/)) {
+      const candidate = line ? line + ' ' + word : word
+      if (line && encodeURIComponent(candidate).length > MAX_SINGLE_ENCODED_LEN) {
+        bounded.push(line)
+        line = word
+      } else {
+        line = candidate
+      }
+    }
+    if (line) bounded.push(line)
+  }
+
+  return bounded
+}
+
+async function fetchTranslate(text, code) {
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(code)}&dt=t&q=${encodeURIComponent(text)}`
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(10000) })
+    if (response.status === 429 && attempt === 0) {
+      await sleep(450)
+      continue
+    }
+    if (!response.ok) throw new Error(`Translate HTTP ${response.status}`)
+    const data = await response.json()
+    return Array.isArray(data?.[0]) ? data[0].map(segment => segment?.[0] || '').join('') : ''
+  }
+  return text
+}
+
 async function googleTranslateChunk(texts, code) {
   if (!texts.length) return []
   const separator = '\n§§§\n'
-  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(code)}&dt=t&q=${encodeURIComponent(texts.join(separator))}`
-  const response = await fetch(url, { signal: AbortSignal.timeout(10000) })
-  if (!response.ok) throw new Error(`Translate HTTP ${response.status}`)
+  try {
+    const joined = await fetchTranslate(texts.join(separator), code)
+    const parts = joined.split(/\s*§§§\s*/)
+    if (parts.length === texts.length) return parts
+  } catch {}
 
-  const data = await response.json()
-  const joined = Array.isArray(data?.[0]) ? data[0].map(segment => segment?.[0] || '').join('') : ''
-  const parts = joined.split(/\s*§§§\s*/)
-  if (parts.length === texts.length) return parts
-
-  return Promise.all(texts.map(async text => {
-    try {
-      const singleUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(code)}&dt=t&q=${encodeURIComponent(text)}`
-      const singleRes = await fetch(singleUrl, { signal: AbortSignal.timeout(8000) })
-      if (!singleRes.ok) return text
-      const singleData = await singleRes.json()
-      return Array.isArray(singleData?.[0]) ? singleData[0].map(segment => segment?.[0] || '').join('') : text
-    } catch {
-      return text
-    }
-  }))
+  const fallback = []
+  for (let i = 0; i < texts.length; i += BATCH_CONCURRENCY) {
+    const slice = texts.slice(i, i + BATCH_CONCURRENCY)
+    const translatedSlice = await Promise.all(slice.map(async text => {
+      try {
+        const out = await fetchTranslate(text, code)
+        return out || text
+      } catch {
+        return text
+      }
+    }))
+    fallback.push(...translatedSlice)
+  }
+  return fallback
 }
 
 async function translateTexts(texts, targetLang) {
   const code = langCode(targetLang)
+
+  // Deduplicate identical strings and split oversized blocks before batching
+  const uniqueMap = new Map()
+  const uniqueTexts = []
+  for (const raw of texts) {
+    if (!uniqueMap.has(raw)) {
+      uniqueMap.set(raw, uniqueTexts.length)
+      uniqueTexts.push(raw)
+    }
+  }
+
+  const flatPieces = []
+  const pieceRanges = []
+  for (const text of uniqueTexts) {
+    const parts = splitLongText(text)
+    const start = flatPieces.length
+    flatPieces.push(...parts)
+    pieceRanges.push({ start, count: parts.length })
+  }
+
   const chunks = []
   let currentItems = []
   let currentEncodedLength = 0
   let currentStartIndex = 0
 
-  for (let index = 0; index < texts.length; index++) {
-    const encodedLength = encodeURIComponent(texts[index]).length + 18
-    if (currentItems.length && (currentItems.length >= 12 || currentEncodedLength + encodedLength > 1800)) {
+  for (let i = 0; i < flatPieces.length; i++) {
+    const encodedLength = encodeURIComponent(flatPieces[i]).length + 18
+    if (currentItems.length && (currentItems.length >= MAX_CHUNK_ITEMS || currentEncodedLength + encodedLength > MAX_CHUNK_ENCODED_LEN)) {
       chunks.push({ base: currentStartIndex, items: currentItems })
       currentItems = []
       currentEncodedLength = 0
-      currentStartIndex = index
+      currentStartIndex = i
     }
-    currentItems.push(texts[index])
+    currentItems.push(flatPieces[i])
     currentEncodedLength += encodedLength
   }
   if (currentItems.length) {
     chunks.push({ base: currentStartIndex, items: currentItems })
   }
 
-  const output = new Array(texts.length)
-  for (let index = 0; index < chunks.length; index += 4) {
-    const batch = chunks.slice(index, index + 4)
+  const translatedPieces = new Array(flatPieces.length)
+  for (let i = 0; i < chunks.length; i += BATCH_CONCURRENCY) {
+    const batch = chunks.slice(i, i + BATCH_CONCURRENCY)
     const results = await Promise.all(batch.map(chunk => googleTranslateChunk(chunk.items, code)))
     results.forEach((translatedBatch, batchIndex) => {
       const { base, items } = batch[batchIndex]
-      for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
-        output[base + itemIndex] = translatedBatch[itemIndex] ?? items[itemIndex]
+      for (let j = 0; j < items.length; j++) {
+        translatedPieces[base + j] = translatedBatch[j] ?? items[j]
       }
     })
+    if (i + BATCH_CONCURRENCY < chunks.length) {
+      await sleep(90)
+    }
   }
-  return output
+
+  const translatedUnique = pieceRanges.map(({ start, count }) => {
+    return translatedPieces.slice(start, start + count).join(' ')
+  })
+
+  return texts.map(raw => translatedUnique[uniqueMap.get(raw)])
 }
 
 async function translatePage(webContents, targetLang = 'es') {
@@ -80,7 +187,7 @@ async function translatePage(webContents, targetLang = 'es') {
     const rest = []
     let node
 
-    while ((node = walker.nextNode()) && visible.length + rest.length < 400) {
+    while ((node = walker.nextNode()) && visible.length + rest.length < ${MAX_TEXT_NODES}) {
       const parent = node.parentElement
       if (!parent || parent.closest('script,style,noscript,code,pre,textarea,input,svg')) continue
 
@@ -156,6 +263,7 @@ async function translatePage(webContents, targetLang = 'es') {
       anim.timers.push(timerId)
       return timerId
     }
+    const durationMs = 2500
 
     list.forEach((item, index) => {
       const { node } = item
@@ -174,23 +282,23 @@ async function translatePage(webContents, targetLang = 'es') {
       }
 
       const textColor = getComputedStyle(parent).color || '#d8c39a'
-      const delay = Math.max(0, Math.min(420, (rects[0].left / Math.max(1, innerWidth)) * 340))
-      const spawnAt = delay / 1500
+      const delay = Math.max(0, Math.min(700, (rects[0].left / Math.max(1, innerWidth)) * 520))
+      const spawnAt = delay / durationMs
 
       for (const rect of rects) {
-        const count = Math.min(90, Math.max(14, Math.floor((rect.width * rect.height) / 38)))
-        for (let particleIndex = 0; particleIndex < count; particleIndex++) {
+        const count = Math.min(80, Math.max(12, Math.floor((rect.width * rect.height) / 42)))
+        for (let i = 0; i < count; i++) {
           const px = rect.left + Math.random() * rect.width
           const py = rect.top + Math.random() * rect.height
           particles.push({
             x: px,
             y: py,
-            vx: 90 + Math.random() * 260,
-            vy: -(18 + Math.random() * 68),
+            vx: 42 + Math.random() * 115,
+            vy: -(8 + Math.random() * 32),
             size: 1.1 + Math.random() * 2.2,
             phase: Math.random() * 6.28,
             born: spawnAt + ((px - rect.left) / Math.max(1, innerWidth)) * 0.14,
-            life: 0.45 + Math.random() * 0.35,
+            life: 0.65 + Math.random() * 0.4,
             color: Math.random() < 0.72 ? textColor : '#d8c296',
           })
         }
@@ -206,13 +314,13 @@ async function translatePage(webContents, targetLang = 'es') {
       anim.counts.set(parent, (anim.counts.get(parent) || 0) + 1)
 
       schedule(() => {
-        parent.style.transition = 'opacity 200ms ease, transform 200ms ease'
+        parent.style.transition = 'opacity 300ms ease, transform 300ms ease'
         parent.style.opacity = '0.08'
         parent.style.transform = 'translateX(10px)'
 
         schedule(() => {
           swapText(item, nextText)
-          parent.style.transition = 'opacity 280ms ease, transform 280ms ease'
+          parent.style.transition = 'opacity 420ms ease, transform 420ms ease'
           parent.style.opacity = '1'
           parent.style.transform = 'translateX(0)'
 
@@ -230,12 +338,11 @@ async function translatePage(webContents, targetLang = 'es') {
             } else {
               anim.counts.set(parent, remaining)
             }
-          }, 320)
-        }, 160)
+          }, 460)
+        }, 240)
       }, delay)
     })
 
-    const durationMs = 1550
     const startTime = performance.now()
     let prevTime = startTime
 
@@ -255,8 +362,8 @@ async function translatePage(webContents, targetLang = 'es') {
         const age = (progress - particle.born) / particle.life
         if (age < 0 || age >= 1) continue
         particle.x += particle.vx * dt
-        particle.y += (particle.vy + Math.sin(age * 9 + particle.phase) * 42) * dt
-        particle.vx *= 1 + 0.9 * dt
+        particle.y += (particle.vy + Math.sin(age * 8 + particle.phase) * 28) * dt
+        particle.vx *= 1 + 0.45 * dt
         ctx.globalAlpha = (1 - age) * (1 - age)
         ctx.fillStyle = particle.color
         ctx.fillRect(particle.x, particle.y, particle.size, particle.size)
