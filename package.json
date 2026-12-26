@@ -1,6 +1,6 @@
 {
   "name": "qat",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "a lightweight chromium browser with a glass ui and ai chat",
   "main": "src/main.js",
   "scripts": {
