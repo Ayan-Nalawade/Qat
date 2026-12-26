@@ -17,7 +17,8 @@ if (location.protocol === 'qat:') contextBridge.exposeInMainWorld('qat', {
   site: { history: call('site:history') },
   source: { get: call('source:get') },
   tasks: { list: call('tasks:list') },
-  ws: { switch: send('ws:switch'), create: call('ws:create'), delete: call('ws:delete'), moveTab: send('tab:workspace') },
+  https: { allow: send('https:allow') },
+  ws: { switch: send('ws:switch'), create: call('ws:create'), delete: call('ws:delete'), moveTab: send('tab:workspace'), addRule: call('ws:add-rule'), delRule: call('ws:del-rule') },
   settings: { get: call('settings:get'), set: call('settings:set') },
   on: (ch, cb) => ipcRenderer.on(ch, (e, ...a) => cb(...a)),
 })

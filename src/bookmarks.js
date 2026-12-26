@@ -51,14 +51,34 @@ module.exports = {
   remove(url, folder) { list = list.filter(b => b.url !== url || (folder !== undefined && (b.folder || '') !== (folder || ''))); save() },
   move(url, folder) { const b = list.find(x => x.url === url); if (b) { b.folder = folder || ''; save() } },
   add(items) {
-    const seen = new Set(list.map(b => b.url)), fresh = items.filter(b => b && /^https?:/.test(b.url || '') && !seen.has(b.url) && seen.add(b.url)).map(b => ({ url: b.url, title: b.title || b.url, folder: b.folder || '', icon: b.icon || '' }))
+    const bookmarkKey = item => (item.url === '__FOLDER__' ? '__FOLDER__:' + (item.folder || '') : item.url)
+    const seen = new Set(list.map(bookmarkKey))
+    const fresh = []
+    for (const item of items) {
+      if (!item) continue
+      const isValid = item.url === '__FOLDER__' || /^https?:\/\//i.test(item.url || '')
+      const key = bookmarkKey(item)
+      if (!isValid || seen.has(key)) continue
+      seen.add(key)
+      fresh.push({ url: item.url, title: item.title || item.url, folder: item.folder || '', icon: item.icon || '' })
+    }
     list.push(...fresh)
     save()
     return fresh.length
   },
   replace(items) {
+    const bookmarkKey = item => (item.url === '__FOLDER__' ? '__FOLDER__:' + (item.folder || '') : item.url)
     const seen = new Set()
-    list = items.filter(b => b && /^https?:/.test(b.url || '') && !seen.has(b.url) && seen.add(b.url)).map(b => ({ url: b.url, title: b.title || b.url, folder: b.folder || '', icon: b.icon || '' }))
+    const nextList = []
+    for (const item of items) {
+      if (!item) continue
+      const isValid = item.url === '__FOLDER__' || /^https?:\/\//i.test(item.url || '')
+      const key = bookmarkKey(item)
+      if (!isValid || seen.has(key)) continue
+      seen.add(key)
+      nextList.push({ url: item.url, title: item.title || item.url, folder: item.folder || '', icon: item.icon || '' })
+    }
+    list = nextList
     save()
     return list.length
   },

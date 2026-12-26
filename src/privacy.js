@@ -26,10 +26,16 @@ const stealthScript = ({ antiFingerprint = false, blockCookieBanners = false } =
         try { return origToDataURL.apply(this, a) } finally { if (orig) ctx.putImageData(orig, 0, 0) }
       }
       const origGetChannelData = AudioBuffer.prototype.getChannelData
-      AudioBuffer.prototype.getChannelData = function (...a) {
-        const buf = origGetChannelData.apply(this, a)
-        for (let i = 0; i < buf.length; i += 100) buf[i] += noise(i) * 1e-7
-        return buf
+      const seenBuffers = new WeakSet()
+      AudioBuffer.prototype.getChannelData = function (...args) {
+        const buffer = origGetChannelData.apply(this, args)
+        if (!seenBuffers.has(buffer)) {
+          seenBuffers.add(buffer)
+          for (let i = 0; i < buffer.length; i += 100) {
+            buffer[i] += noise(i) * 1e-7
+          }
+        }
+        return buffer
       }
       for (const Ctx of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) if (Ctx) {
         const origGetParam = Ctx.prototype.getParameter
@@ -57,7 +63,10 @@ const stealthScript = ({ antiFingerprint = false, blockCookieBanners = false } =
           if (btn) btn.click()
           el.style.setProperty('display', 'none', 'important')
         })
-        if (hid && document.body && document.body.style.overflow === 'hidden') document.body.style.overflow = ''
+        if (hid) {
+          if (document.body?.style.overflow === 'hidden') document.body.style.overflow = ''
+          if (document.documentElement?.style.overflow === 'hidden') document.documentElement.style.overflow = ''
+        }
       }
       sweep()
       new MutationObserver(sweep).observe(document.documentElement, { childList: true, subtree: true })
@@ -65,4 +74,10 @@ const stealthScript = ({ antiFingerprint = false, blockCookieBanners = false } =
   })()`
 }
 
-module.exports = { stealthScript }
+const FORCE_DARK_CSS = `
+html { filter: invert(0.92) hue-rotate(180deg) !important; background: #111 !important; }
+img, video, picture, canvas, iframe, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
+picture img, [style*="background-image"] :is(img, video, picture, canvas, iframe) { filter: none !important; }
+`
+
+module.exports = { stealthScript, FORCE_DARK_CSS }

@@ -1,134 +1,293 @@
 const LANG_CODES = {
   english: 'en', spanish: 'es', french: 'fr', german: 'de', italian: 'it',
-  portuguese: 'pt', russian: 'ru', japanese: 'ja', korean: 'ko', chinese: 'zh-CN',
+  portuguese: 'pt', russian: 'ru', japanese: 'ja', korean: 'ko', chinese: 'zh-CN', zh: 'zh-CN',
   arabic: 'ar', hindi: 'hi', turkish: 'tr', dutch: 'nl', polish: 'pl',
-};
+}
 
 function langCode(lang) {
-  const k = (lang || 'English').trim().toLowerCase();
-  return LANG_CODES[k] || (k.length <= 5 ? k : k.slice(0, 2));
+  const normalized = (lang || 'en').trim().toLowerCase()
+  return LANG_CODES[normalized] || (normalized.length <= 5 ? normalized : normalized.slice(0, 2))
 }
 
 async function googleTranslateChunk(texts, code) {
-  const sep = '\n§§§\n';
-  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(code)}&dt=t&q=${encodeURIComponent(texts.join(sep))}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  const joined = Array.isArray(data?.[0]) ? data[0].map(s => s?.[0] || '').join('') : '';
-  return joined.split(/\s*§§§\s*/);
-}
+  if (!texts.length) return []
+  const separator = '\n§§§\n'
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(code)}&dt=t&q=${encodeURIComponent(texts.join(separator))}`
+  const response = await fetch(url, { signal: AbortSignal.timeout(10000) })
+  if (!response.ok) throw new Error(`Translate HTTP ${response.status}`)
 
-async function translateTexts(texts, targetLang, askFn, readyFn) {
-  if (readyFn && readyFn() && askFn) {
+  const data = await response.json()
+  const joined = Array.isArray(data?.[0]) ? data[0].map(segment => segment?.[0] || '').join('') : ''
+  const parts = joined.split(/\s*§§§\s*/)
+  if (parts.length === texts.length) return parts
+
+  return Promise.all(texts.map(async text => {
     try {
-      const prompt = `Translate each string in this JSON array to ${targetLang}. Return ONLY a JSON array of translated strings in the exact same order.\n${JSON.stringify(texts)}`;
-      const raw = await askFn(prompt);
-      const match = raw.match(/\[[\s\S]*\]/);
-      const parsed = JSON.parse(match ? match[0] : raw);
-      if (Array.isArray(parsed) && parsed.length === texts.length) return parsed;
-    } catch {}
-  }
-  const code = langCode(targetLang);
-  const out = [];
-  for (let i = 0; i < texts.length; i += 12) {
-    const chunk = texts.slice(i, i + 12);
-    const tr = await googleTranslateChunk(chunk, code);
-    for (let j = 0; j < chunk.length; j++) out.push(tr[j] ?? chunk[j]);
-  }
-  return out;
+      const singleUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(code)}&dt=t&q=${encodeURIComponent(text)}`
+      const singleRes = await fetch(singleUrl, { signal: AbortSignal.timeout(8000) })
+      if (!singleRes.ok) return text
+      const singleData = await singleRes.json()
+      return Array.isArray(singleData?.[0]) ? singleData[0].map(segment => segment?.[0] || '').join('') : text
+    } catch {
+      return text
+    }
+  }))
 }
 
-async function translatePage(wc, targetLang = 'English', askFn, readyFn) {
-  const texts = await wc.executeJavaScript(`(() => {
-    if (!document.body) return [];
-    if (window.__qatOrig?.length) return window.__qatOrig.map(x => x.text.trim());
-    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    const list = [], out = [];
-    let n;
-    while ((n = w.nextNode()) && list.length < 150) {
-      const p = n.parentElement;
-      if (!p || p.closest('script,style,noscript,code,pre,textarea,input,svg')) continue;
-      const t = n.nodeValue;
-      if (!t || !t.trim()) continue;
-      const r = p.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) continue;
-      list.push({ node: n, text: t });
-      out.push(t.trim());
+async function translateTexts(texts, targetLang) {
+  const code = langCode(targetLang)
+  const chunks = []
+  let currentItems = []
+  let currentEncodedLength = 0
+  let currentStartIndex = 0
+
+  for (let index = 0; index < texts.length; index++) {
+    const encodedLength = encodeURIComponent(texts[index]).length + 18
+    if (currentItems.length && (currentItems.length >= 12 || currentEncodedLength + encodedLength > 1800)) {
+      chunks.push({ base: currentStartIndex, items: currentItems })
+      currentItems = []
+      currentEncodedLength = 0
+      currentStartIndex = index
     }
-    window.__qatOrig = list;
-    return out;
-  })()`);
-  if (!texts || !texts.length) return 0;
+    currentItems.push(texts[index])
+    currentEncodedLength += encodedLength
+  }
+  if (currentItems.length) {
+    chunks.push({ base: currentStartIndex, items: currentItems })
+  }
 
-  const translated = await translateTexts(texts, targetLang, askFn, readyFn);
-  await wc.executeJavaScript(`((tr) => {
-    const list = window.__qatOrig || [];
-    const c = document.createElement('canvas');
-    c.width = innerWidth; c.height = innerHeight;
-    c.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647';
-    const ctx = c.getContext('2d');
-    if (!ctx) return;
-    document.body.appendChild(c);
-    const sand = ['#e6c999','#d4b483','#c29b61','#a88454'];
-    const particles = [];
-
-    list.forEach(({ node, text }, idx) => {
-      const p = node.parentElement;
-      if (!p || tr[idx] == null) return;
-      const r = p.getBoundingClientRect();
-      if (r.bottom < 0 || r.top > innerHeight) { node.nodeValue = text.replace(text.trim(), () => tr[idx]); return; }
-      const col = getComputedStyle(p).color;
-      const count = Math.min(18, Math.max(5, Math.floor((r.width * r.height) / 350)));
-      for (let i = 0; i < count; i++) {
-        particles.push({
-          x: r.left + Math.random() * r.width,
-          y: r.top + Math.random() * r.height,
-          vx: 1.5 + Math.random() * 3.5,
-          vy: -(0.4 + Math.random() * 1.8),
-          sz: 1.5 + Math.random() * 2.5,
-          ph: Math.random() * 6.28,
-          col: Math.random() < 0.55 ? sand[i % sand.length] : col,
-        });
+  const output = new Array(texts.length)
+  for (let index = 0; index < chunks.length; index += 4) {
+    const batch = chunks.slice(index, index + 4)
+    const results = await Promise.all(batch.map(chunk => googleTranslateChunk(chunk.items, code)))
+    results.forEach((translatedBatch, batchIndex) => {
+      const { base, items } = batch[batchIndex]
+      for (let itemIndex = 0; itemIndex < items.length; itemIndex++) {
+        output[base + itemIndex] = translatedBatch[itemIndex] ?? items[itemIndex]
       }
-      p.style.transition = 'opacity 280ms ease, transform 280ms ease';
-      p.style.opacity = '0.25';
-      p.style.transform = 'translateX(6px)';
-      node.nodeValue = text.replace(text.trim(), () => tr[idx]);
-      requestAnimationFrame(() => {
-        p.style.opacity = '1';
-        p.style.transform = 'translateX(0)';
-      });
-    });
+    })
+  }
+  return output
+}
 
-    const start = performance.now();
+async function translatePage(webContents, targetLang = 'es') {
+  const texts = await webContents.executeJavaScript(`(() => {
+    if (!document.body) return []
+    if (window.__qatOrig?.length) return window.__qatOrig.map(entry => entry.text.trim())
+
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    const visible = []
+    const rest = []
+    let node
+
+    while ((node = walker.nextNode()) && visible.length + rest.length < 400) {
+      const parent = node.parentElement
+      if (!parent || parent.closest('script,style,noscript,code,pre,textarea,input,svg')) continue
+
+      const value = node.nodeValue
+      if (!value || !/[A-Za-zÀ-ÿ\\u0080-\\uFFFF]{2,}/.test(value.trim())) continue
+
+      const style = getComputedStyle(parent)
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue
+
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const bounds = range.getBoundingClientRect()
+      if (bounds.width === 0 || bounds.height === 0) continue
+
+      const item = { node, text: value }
+      if (bounds.bottom > 0 && bounds.top < innerHeight) {
+        visible.push(item)
+      } else {
+        rest.push(item)
+      }
+    }
+
+    window.__qatOrig = [...visible, ...rest]
+    return window.__qatOrig.map(entry => entry.text.trim())
+  })()`)
+
+  if (!texts?.length) return 0
+
+  const translated = await translateTexts(texts, targetLang)
+  await webContents.executeJavaScript(`((translatedList) => {
+    const cancelAnim = () => {
+      const animState = window.__qatAnim
+      if (!animState) return
+      animState.timers.forEach(clearTimeout)
+      animState.styles.forEach((saved, element) => {
+        element.style.transition = saved.transition
+        element.style.opacity = saved.opacity
+        element.style.transform = saved.transform
+      })
+      delete window.__qatAnim
+    }
+
+    cancelAnim()
+    const list = window.__qatOrig || []
+    document.getElementById('__qat-sand')?.remove()
+
+    const swapText = (item, replacement) => {
+      item.node.nodeValue = item.text.replace(item.text.trim(), () => replacement)
+    }
+
+    const canvas = document.createElement('canvas')
+    canvas.id = '__qat-sand'
+    const dpr = Math.min(2, devicePixelRatio || 1)
+    canvas.width = innerWidth * dpr
+    canvas.height = innerHeight * dpr
+    canvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483647'
+
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      list.forEach((item, index) => {
+        if (translatedList[index] != null) swapText(item, translatedList[index])
+      })
+      return
+    }
+
+    ctx.scale(dpr, dpr)
+    document.body.appendChild(canvas)
+
+    const particles = []
+    const anim = window.__qatAnim = { timers: [], styles: new Map(), counts: new Map() }
+    const schedule = (fn, delayMs) => {
+      const timerId = setTimeout(fn, delayMs)
+      anim.timers.push(timerId)
+      return timerId
+    }
+
+    list.forEach((item, index) => {
+      const { node } = item
+      const nextText = translatedList[index]
+      const parent = node.parentElement
+      if (!parent || nextText == null) return
+
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const rects = [...range.getClientRects()].filter(
+        rect => rect.width > 1 && rect.height > 1 && rect.bottom > 0 && rect.top < innerHeight
+      )
+      if (!rects.length) {
+        swapText(item, nextText)
+        return
+      }
+
+      const textColor = getComputedStyle(parent).color || '#d8c39a'
+      const delay = Math.max(0, Math.min(420, (rects[0].left / Math.max(1, innerWidth)) * 340))
+      const spawnAt = delay / 1500
+
+      for (const rect of rects) {
+        const count = Math.min(90, Math.max(14, Math.floor((rect.width * rect.height) / 38)))
+        for (let particleIndex = 0; particleIndex < count; particleIndex++) {
+          const px = rect.left + Math.random() * rect.width
+          const py = rect.top + Math.random() * rect.height
+          particles.push({
+            x: px,
+            y: py,
+            vx: 90 + Math.random() * 260,
+            vy: -(18 + Math.random() * 68),
+            size: 1.1 + Math.random() * 2.2,
+            phase: Math.random() * 6.28,
+            born: spawnAt + ((px - rect.left) / Math.max(1, innerWidth)) * 0.14,
+            life: 0.45 + Math.random() * 0.35,
+            color: Math.random() < 0.72 ? textColor : '#d8c296',
+          })
+        }
+      }
+
+      if (!anim.styles.has(parent)) {
+        anim.styles.set(parent, {
+          transition: parent.style.transition,
+          opacity: parent.style.opacity,
+          transform: parent.style.transform,
+        })
+      }
+      anim.counts.set(parent, (anim.counts.get(parent) || 0) + 1)
+
+      schedule(() => {
+        parent.style.transition = 'opacity 200ms ease, transform 200ms ease'
+        parent.style.opacity = '0.08'
+        parent.style.transform = 'translateX(10px)'
+
+        schedule(() => {
+          swapText(item, nextText)
+          parent.style.transition = 'opacity 280ms ease, transform 280ms ease'
+          parent.style.opacity = '1'
+          parent.style.transform = 'translateX(0)'
+
+          schedule(() => {
+            const remaining = (anim.counts.get(parent) || 1) - 1
+            if (remaining <= 0) {
+              const saved = anim.styles.get(parent)
+              if (saved) {
+                parent.style.transition = saved.transition
+                parent.style.opacity = saved.opacity
+                parent.style.transform = saved.transform
+              }
+              anim.styles.delete(parent)
+              anim.counts.delete(parent)
+            } else {
+              anim.counts.set(parent, remaining)
+            }
+          }, 320)
+        }, 160)
+      }, delay)
+    })
+
+    const durationMs = 1550
+    const startTime = performance.now()
+    let prevTime = startTime
+
     function tick(now) {
-      const t = (now - start) / 900;
-      if (t >= 1) { c.remove(); return; }
-      ctx.clearRect(0, 0, c.width, c.height);
-      const alpha = 1 - t;
-      for (const pt of particles) {
-        pt.x += pt.vx;
-        pt.y += pt.vy + Math.sin(t * 10 + pt.ph) * 0.8;
-        pt.vx *= 1.02;
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = pt.col;
-        ctx.fillRect(pt.x, pt.y, pt.sz, pt.sz);
+      if (!canvas.isConnected) return
+      const progress = (now - startTime) / durationMs
+      const dt = Math.min(0.05, (now - prevTime) / 1000)
+      prevTime = now
+
+      ctx.clearRect(0, 0, innerWidth, innerHeight)
+      if (progress >= 1) {
+        canvas.remove()
+        return
       }
-      requestAnimationFrame(tick);
+
+      for (const particle of particles) {
+        const age = (progress - particle.born) / particle.life
+        if (age < 0 || age >= 1) continue
+        particle.x += particle.vx * dt
+        particle.y += (particle.vy + Math.sin(age * 9 + particle.phase) * 42) * dt
+        particle.vx *= 1 + 0.9 * dt
+        ctx.globalAlpha = (1 - age) * (1 - age)
+        ctx.fillStyle = particle.color
+        ctx.fillRect(particle.x, particle.y, particle.size, particle.size)
+      }
+      requestAnimationFrame(tick)
     }
-    requestAnimationFrame(tick);
-  })(${JSON.stringify(translated)})`);
-  return translated.length;
+
+    requestAnimationFrame(tick)
+  })(${JSON.stringify(translated)})`)
+
+  return translated.length
 }
 
-async function restorePage(wc) {
-  return wc.executeJavaScript(`(() => {
-    const list = window.__qatOrig || [];
-    list.forEach(({ node, text }) => { node.nodeValue = text; });
-    delete window.__qatOrig;
-    return list.length;
-  })()`);
+async function restorePage(webContents) {
+  return webContents.executeJavaScript(`(() => {
+    const animState = window.__qatAnim
+    if (animState) {
+      animState.timers.forEach(clearTimeout)
+      animState.styles.forEach((saved, element) => {
+        element.style.transition = saved.transition
+        element.style.opacity = saved.opacity
+        element.style.transform = saved.transform
+      })
+      delete window.__qatAnim
+    }
+    document.getElementById('__qat-sand')?.remove()
+    const list = window.__qatOrig || []
+    list.forEach(({ node, text }) => { node.nodeValue = text })
+    delete window.__qatOrig
+    return list.length
+  })()`)
 }
 
-module.exports = { translatePage, restorePage };
+module.exports = { translatePage, restorePage }

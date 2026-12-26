@@ -18,7 +18,7 @@ function close() { if (view && !view.webContents.isDestroyed()) view.webContents
 
 async function load(url, signal, settle) {
   if (signal.aborted) throw new Error('Stopped')
-  const w = page(), stop = () => w.stop()
+  const w = page(), stop = () => !w.isDestroyed() && w.stop()
   signal.addEventListener('abort', stop, { once: true })
   try { await Promise.race([w.loadURL(url).catch(e => { if (!/ERR_ABORTED/.test(e.message)) throw new Error('Could not open ' + url + ' (' + e.message.split(' loading')[0] + ')') }), sleep(15000)]) }
   finally { signal.removeEventListener('abort', stop) }

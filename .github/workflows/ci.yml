@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Check JS syntax and JSON files
+        run: |
+          find src test -name '*.js' -print0 | xargs -0 -n1 node --check
+          node -e "const fs=require('fs'),p=JSON.parse(fs.readFileSync('package.json','utf8'));JSON.parse(fs.readFileSync('src/url-weights.json','utf8'));if(!fs.existsSync(p.main))throw new Error('Missing main: '+p.main)"
+
+      - name: Run unit and contract tests
+        run: npm test
+
+      - name: Check README assets and repo hygiene
+        run: |
+          node -e "const fs=require('fs'),md=fs.readFileSync('README.md','utf8');for(const m of md.matchAll(/src=\"([^\"]+)\"/g)){const u=m[1];if(!/^https?:/.test(u)&&!fs.existsSync(u))throw new Error('Missing asset: '+u)}if(!fs.existsSync('LICENSE'))throw new Error('Missing LICENSE');if(/\u2014|&mdash;/.test(md))throw new Error('Em dash found in README.md')"
+          bad=$(git ls-files | grep -E '(^|/)(_[^/]*\.js|\.DS_Store|Thumbs\.db)$|\.(log|tmp|bak)$' || true)
+          test -z "$bad" || { echo "Unwanted tracked files: $bad"; exit 1; }

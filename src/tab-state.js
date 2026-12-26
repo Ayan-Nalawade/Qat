@@ -11,13 +11,14 @@ function historyOf(tab) {
 
 function tabSnapshot(tab) {
   if (!tab || tab.incog) return null
-  return { url: cleanUrl(tab.url), title: String(tab.title || 'New Tab').slice(0, 500), favicon: String(tab.favicon || ''), pinned: !!tab.pinned, muted: !!tab.muted, groupId: String(tab.groupId || ''), hist: historyOf(tab) }
+  return { url: cleanUrl(tab.url), title: String(tab.title || 'New Tab').slice(0, 500), favicon: String(tab.favicon || ''), pinned: !!tab.pinned, muted: !!tab.muted, groupId: String(tab.groupId || ''), workspaceId: String(tab.workspaceId || 'default'), hist: historyOf(tab) }
 }
 
-function sessionData(tabs, activeId) {
+function sessionData(tabs, activeId, groups = {}) {
   const states = [...tabs].map(tabSnapshot).filter(Boolean).slice(0, 100)
   const activeIndex = [...tabs].filter(t => !t.incog).findIndex(t => t.id === activeId)
-  return { version: 1, active: Math.max(0, activeIndex), tabs: states }
+  const validGroups = groups && typeof groups === 'object' && !Array.isArray(groups) ? groups : {}
+  return { version: 1, active: Math.max(0, activeIndex), tabs: states, groups: validGroups }
 }
 
 function cleanHistory(hist) {
@@ -31,10 +32,11 @@ function parseSession(raw) {
   try {
     const data = typeof raw === 'string' ? JSON.parse(raw) : raw
     const tabs = (Array.isArray(data?.tabs) ? data.tabs : []).slice(0, 100).filter(t => t && validUrl(t.url)).map(t => ({
-      url: t.url, title: String(t.title || 'New Tab').slice(0, 500), favicon: String(t.favicon || ''), pinned: !!t.pinned, muted: !!t.muted, groupId: String(t.groupId || ''), hist: cleanHistory(t.hist),
+      url: t.url, title: String(t.title || 'New Tab').slice(0, 500), favicon: String(t.favicon || ''), pinned: !!t.pinned, muted: !!t.muted, groupId: String(t.groupId || ''), workspaceId: String(t.workspaceId || 'default'), hist: cleanHistory(t.hist),
     }))
-    return { version: 1, active: Math.max(0, Math.min(tabs.length - 1, Number.isInteger(data?.active) ? data.active : 0)), tabs }
-  } catch { return { version: 1, active: 0, tabs: [] } }
+    const groups = data?.groups && typeof data.groups === 'object' && !Array.isArray(data.groups) ? data.groups : {}
+    return { version: 1, active: Math.max(0, Math.min(tabs.length - 1, Number.isInteger(data?.active) ? data.active : 0)), tabs, groups }
+  } catch { return { version: 1, active: 0, tabs: [], groups: {} } }
 }
 
 class ClosedTabs {

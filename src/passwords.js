@@ -9,8 +9,15 @@ let cache = null, locked = false;
 
 function load() {
   if (cache) return cache;
+  let text;
   try {
-    const raw = JSON.parse(fs.readFileSync(file(), 'utf8'));
+    text = fs.readFileSync(file(), 'utf8');
+  } catch {
+    cache = [];
+    return cache;
+  }
+  try {
+    const raw = JSON.parse(text);
     if (raw.enc && safeStorage.isEncryptionAvailable()) {
       cache = JSON.parse(safeStorage.decryptString(Buffer.from(raw.data, 'base64')));
     } else if (!raw.enc) {
@@ -20,6 +27,7 @@ function load() {
       cache = [];
     }
   } catch {
+    locked = true;
     cache = [];
   }
   return cache;
@@ -50,6 +58,7 @@ function save({ origin, username, password } = {}) {
     }
   }
   const entries = load();
+  if (locked) return list();
   const existing = entries.find(e => e.origin === norm && e.username === username);
   const updatedAt = Date.now();
   if (existing) {
@@ -63,7 +72,9 @@ function save({ origin, username, password } = {}) {
 }
 
 function remove(id) {
-  cache = load().filter(e => e.id !== id);
+  load();
+  if (locked) return;
+  cache = cache.filter(e => e.id !== id);
   persist();
 }
 
@@ -90,6 +101,8 @@ function exportCsv() {
 }
 
 function clear() {
+  load();
+  if (locked) return;
   cache = [];
   persist();
 }

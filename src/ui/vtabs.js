@@ -95,7 +95,6 @@ document.addEventListener('click', e => {
 qat.on('tabs', data => {
   state = { ...state, ...data }
   render()
-qat.ready()
 })
 render()
 qat.ready()

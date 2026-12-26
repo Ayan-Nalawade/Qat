@@ -45,20 +45,79 @@ function tabEl(t) {
 }
 
 const tabEls = new Map()
+const groupChipEls = new Map()
 let lastState = ''
 function render() {
   document.body.classList.toggle('vtabs', !!state.verticalTabs)
   syncBH()
+  const groups = state.groups || {}
   const visTabs = state.activeWorkspace ? state.tabs.filter(t => !t.workspaceId || t.workspaceId === state.activeWorkspace) : state.tabs
   const cur = visTabs.find(t => t.id === state.activeId) || state.tabs.find(t => t.id === state.activeId) || state.tabs[0] || { url: '', title: '', loading: false, canGoBack: false, canGoForward: false, shield: false, blocked: 0, zoom: 100 }
   let moved = false
-  visTabs.forEach((t, i) => { // rebuild tabs only on change; full rebuilds restart spinners and refetch favicons
-    const sig = [t.title, t.loading, t.favicon, t.sleeping, t.ai, t.incog, t.pinned, t.muted, t.groupId, t.id === state.activeId].join('\n')
-    let el = tabEls.get(t.id)
-    if (el?.sig !== sig) { const n = tabEl(t); el?.replaceWith(n); el = n; el.sig = sig; tabEls.set(t.id, el); moved = true }
-    if (tabsEl.children[i] !== el) { tabsEl.insertBefore(el, tabsEl.children[i] || null); moved = true }
+  const orderedEls = []
+  const seenGroups = new Set()
+
+  for (const tab of visTabs) {
+    if (tab.groupId && GROUP_COLORS[tab.groupId]) {
+      if (!seenGroups.has(tab.groupId)) {
+        seenGroups.add(tab.groupId)
+        const isCollapsed = !!groups[tab.groupId]?.collapsed
+        const groupCount = visTabs.filter(item => item.groupId === tab.groupId).length
+        const groupSig = [tab.groupId, isCollapsed, groupCount].join(':')
+
+        let chip = groupChipEls.get(tab.groupId)
+        if (chip?.sig !== groupSig) {
+          const groupTitle = tab.groupId[0].toUpperCase() + tab.groupId.slice(1)
+          const label = isCollapsed ? `${groupTitle} (${groupCount})` : groupTitle
+          const button = mk('button', 'tab-grp' + (isCollapsed ? ' col' : ''), label)
+          button.style.background = GROUP_COLORS[tab.groupId]
+          button.style.color = ['yellow', 'orange', 'green'].includes(tab.groupId) ? '#14161c' : '#fff'
+          button.title = isCollapsed ? 'Expand group' : 'Collapse group'
+          button.onclick = () => qat.groupCollapse(tab.groupId)
+          button.sig = groupSig
+          chip = button
+          groupChipEls.set(tab.groupId, button)
+          moved = true
+        }
+        orderedEls.push(chip)
+      }
+      if (groups[tab.groupId]?.collapsed && tab.id !== state.activeId) continue
+    }
+
+    const sig = [tab.title, tab.loading, tab.favicon, tab.sleeping, tab.ai, tab.incog, tab.pinned, tab.muted, tab.groupId, tab.id === state.activeId].join('\n')
+    let el = tabEls.get(tab.id)
+    if (el?.sig !== sig) {
+      const nextEl = tabEl(tab)
+      el?.replaceWith(nextEl)
+      el = nextEl
+      el.sig = sig
+      tabEls.set(tab.id, el)
+      moved = true
+    }
+    orderedEls.push(el)
+  }
+
+  const activeElements = new Set(orderedEls)
+  for (const [id, el] of tabEls) {
+    if (!activeElements.has(el)) {
+      el.remove()
+      tabEls.delete(id)
+      moved = true
+    }
+  }
+  for (const [groupId, chip] of groupChipEls) {
+    if (!activeElements.has(chip)) {
+      chip.remove()
+      groupChipEls.delete(groupId)
+      moved = true
+    }
+  }
+  orderedEls.forEach((el, index) => {
+    if (tabsEl.children[index] !== el) {
+      tabsEl.insertBefore(el, tabsEl.children[index] || null)
+      moved = true
+    }
   })
-  for (const [id, el] of tabEls) if (!visTabs.some(t => t.id === id)) { el.remove(); tabEls.delete(id); moved = true }
   $('#back').disabled = !cur.canGoBack
   $('#forward').disabled = !cur.canGoForward
   $('#reload').classList.toggle('loading', cur.loading)
@@ -124,13 +183,15 @@ function show(list) {
 // the bar view grows while a popup is open so it can hang over the page
 const fit = () => qat.barHeight(Math.max(BH, ...[...document.querySelectorAll('.pop:not([hidden])')].map(p => Math.ceil(p.getBoundingClientRect().bottom) + 16)))
 
-const menu = $('#menu'), mbtn = $('#menu-btn'), extmenu = $('#extmenu'), fold = $('#bmfold'), sitepop = $('#sitepop'), starpop = $('#starpop'), wspop = $('#wspop'), transpop = $('#transpop'), dlpop = $('#dlpop'), permpop = $('#permpop'), pwpop = $('#pwpop'), shieldpop = $('#shieldpop'), findpop = $('#findpop'), pops = [menu, extmenu, fold, sitepop, starpop, wspop, transpop, dlpop, permpop, pwpop, shieldpop, findpop]
+const menu = $('#menu'), mbtn = $('#menu-btn'), extmenu = $('#extmenu'), fold = $('#bmfold'), sitepop = $('#sitepop'), starpop = $('#starpop'), wspop = $('#wspop'), transpop = $('#transpop'), dlpop = $('#dlpop'), permpop = $('#permpop'), pwpop = $('#pwpop'), shieldpop = $('#shieldpop'), findpop = $('#findpop'), palEl = $('#palette'), pops = [menu, extmenu, fold, sitepop, starpop, wspop, transpop, dlpop, permpop, pwpop, shieldpop, findpop, palEl]
 const mk = (tag, cls, txt) => Object.assign(document.createElement(tag), { className: cls || '', textContent: txt || '' })
 let popBtn = null
 
 // one dropdown at a time, hung under whichever button opened it. same button again closes it
 function openPop(el, btn, left) {
+  hidePrev()
   const same = el && !el.hidden && popBtn === btn
+  if (!findpop.hidden && (same || el !== findpop)) qat.find.stop()
   for (const p of pops) p.hidden = true
   popBtn?.classList.remove('on')
   popBtn = null
@@ -346,9 +407,37 @@ function paintSite() {
       r.append(mk('span', '', label), cb)
       return r
     }
+    const darkModeRow = mk('div', 'srow')
+    const darkModeSelect = mk('select', 'pop-sel')
+    for (const [value, label] of [['auto', 'Auto'], ['on', 'Force dark'], ['off', 'Off']]) {
+      darkModeSelect.append(new Option(label, value, false, (d.darkMode || 'auto') === value))
+    }
+    darkModeSelect.onchange = async () => {
+      siteData = { ...siteData, darkMode: await qat.site.setDark(darkModeSelect.value) }
+    }
+    darkModeRow.append(mk('span', '', 'Dark mode'), darkModeSelect)
+
+    const userAgentRow = mk('div', 'srow')
+    const userAgentSelect = mk('select', 'pop-sel')
+    const userAgents = [
+      ['', 'Default'],
+      ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', 'Chrome (Win)'],
+      ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15', 'Safari (Mac)'],
+      ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1', 'Mobile (iOS)'],
+    ]
+    for (const [value, label] of userAgents) {
+      userAgentSelect.append(new Option(label, value, false, (d.userAgent || '') === value))
+    }
+    userAgentSelect.onchange = async () => {
+      siteData = { ...siteData, userAgent: await qat.site.setUa(userAgentSelect.value) }
+    }
+    userAgentRow.append(mk('span', '', 'User agent'), userAgentSelect)
+
     sitepop.append(
       mkTog('JavaScript', d.javascript !== false, async v => { siteData = { ...siteData, javascript: await qat.site.setJs(v) } }),
-      mkTog('Block 3rd-party cookies', !!d.cookiePolicy?.blockThirdParty, async v => { siteData = { ...siteData, cookiePolicy: await qat.site.setCookiePolicy(v) } })
+      mkTog('Block 3rd-party cookies', !!d.cookiePolicy?.blockThirdParty, async v => { siteData = { ...siteData, cookiePolicy: await qat.site.setCookiePolicy(v) } }),
+      darkModeRow,
+      userAgentRow
     )
   }
   if (d.permissions && Object.keys(d.permissions).length) {
@@ -357,7 +446,7 @@ function paintSite() {
       const r = mk('div', 'srow')
       const sel = mk('select', 'pop-sel')
       for (const opt of ['ask', 'allow', 'block']) sel.append(new Option(opt, opt, false, v === opt))
-      sel.onchange = () => qat.perm.set(d.host, k, sel.value)
+      sel.onchange = () => { qat.perm.set(d.host, k, sel.value); if (siteData?.permissions) siteData.permissions[k] = sel.value }
       r.append(mk('span', '', k), sel)
       sitepop.append(r)
     }
@@ -553,6 +642,7 @@ async function openWs() {
   const addRow = mk('div', 'pop-row')
   const inp = Object.assign(mk('input', 'pop-in'), { placeholder: 'New workspace' })
   const addBtn = mk('button', 'pop-btn pri', 'Add')
+  inp.onkeydown = e => e.key === 'Enter' && (e.preventDefault(), addBtn.click())
   addBtn.onclick = async () => {
     const name = inp.value.trim()
     if (!name) return
@@ -562,6 +652,38 @@ async function openWs() {
   }
   addRow.append(inp, addBtn)
   wspop.append(addRow)
+  const rules = state.workspaceRules || []
+  wspop.append(mk('hr'), mk('div', 'pop-hd', 'Site rules'))
+  for (const rule of rules) {
+    const ruleRow = mk('div', 'ws-item')
+    const workspaceName = list.find(w => w.id === rule.workspaceId)?.name || rule.workspaceId
+    ruleRow.append(mk('span', '', `${rule.host} → ${workspaceName}`))
+    const deleteBtn = mk('button', 'pop-btn', '×')
+    deleteBtn.onclick = async event => {
+      event.stopPropagation()
+      await qat.ws.delRule(rule.host)
+      wspop.hidden = true
+      openWs()
+    }
+    ruleRow.append(deleteBtn)
+    wspop.append(ruleRow)
+  }
+
+  let currentHost = ''
+  try {
+    const activeUrl = state.tabs.find(t => t.id === state.activeId)?.url || ''
+    currentHost = new URL(activeUrl).hostname.replace(/^www\./, '')
+  } catch {}
+
+  if (currentHost) {
+    const ruleBtn = mk('button', 'pop-btn', `Always open ${currentHost} here`)
+    ruleBtn.onclick = async () => {
+      await qat.ws.addRule(currentHost, active)
+      wspop.hidden = true
+      openWs()
+    }
+    wspop.append(ruleBtn)
+  }
   openPop(wspop, $('#ws-btn'))
 }
 $('#ws-btn').onclick = openWs
@@ -573,13 +695,21 @@ function openTrans() {
   for (const [code, label] of [['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['ja', 'Japanese'], ['zh', 'Chinese'], ['ko', 'Korean'], ['pt', 'Portuguese'], ['ru', 'Russian'], ['ar', 'Arabic']]) {
     sel.append(new Option(label, code))
   }
+  const status = mk('div', 'pop-sub', '')
   const act = mk('div', 'pop-row')
   const goBtn = mk('button', 'pop-btn pri', 'Translate')
-  goBtn.onclick = () => { qat.translate.page(sel.value); openPop(null) }
+  goBtn.onclick = async () => {
+    goBtn.disabled = true; status.textContent = 'Translating...'; fit()
+    try {
+      const n = await qat.translate.page(sel.value)
+      if (n && !n.error) openPop(null)
+      else { status.textContent = n?.error || 'Nothing to translate on this page'; goBtn.disabled = false; fit() }
+    } catch (e) { status.textContent = e.message || 'Translation failed'; goBtn.disabled = false; fit() }
+  }
   const rstBtn = mk('button', 'pop-btn', 'Restore')
   rstBtn.onclick = () => { qat.translate.restore(); openPop(null) }
   act.append(goBtn, rstBtn)
-  transpop.append(mk('div', 'pop-hd', 'Translate page'), sel, act)
+  transpop.append(mk('div', 'pop-hd', 'Translate page'), sel, status, act)
   openPop(transpop, $('#trans-btn'))
 }
 $('#trans-btn').onclick = openTrans
@@ -655,138 +785,7 @@ qat.on('pw:save-prompt', d => {
   openPop(pwpop, $('#site'), true)
 })
 
-const solid = matchMedia('(prefers-reduced-transparency: reduce)').matches
-document.body.classList.toggle('solid', solid)
-
-const gl = solid ? null : cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false })
-document.body.classList.toggle('solid', !gl)
-cv.addEventListener('webglcontextlost', () => document.body.classList.add('solid')) // gpu reset, plain capsules beat invisible ones
-let items = [], frame = null, bits = null, tex, tw = 0, th = 0, raf = 0, dpr = 1
-const U = {}
-
-if (gl) {
-  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s)); return s }
-  const pr = gl.createProgram()
-  gl.attachShader(pr, sh(gl.VERTEX_SHADER, `#version 300 es
-void main() { vec2 v = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(v * 2. - 1., 0, 1); }`))
-  gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, `#version 300 es
-precision highp float;
-uniform vec2 u_res; uniform float u_dpr; uniform int u_n; uniform vec4 u_rect[${MAX}]; uniform float u_emph[${MAX}]; uniform float u_rad[${MAX}]; uniform float u_tone[${MAX}]; uniform float u_lum[${MAX}]; uniform sampler2D u_tex;
-out vec4 o;
-float sdf(vec2 p, vec4 r, float rad) { vec2 b = r.zw * .5; rad = min(rad, min(b.x, b.y)); vec2 q = abs(p - r.xy - b) - (b - rad); return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - rad; }
-vec3 tx(vec2 p) { return texture(u_tex, clamp(vec2(p.x, u_res.y - p.y) / u_res, 0., 1.)).bgr; } // page top mirrored up into the bar, like apple's background extension
-vec3 blur(vec2 p, float r) { return textureLod(u_tex, clamp(vec2(p.x, u_res.y - p.y) / u_res, 0., 1.), log2(r) - 1.).bgr; } // mip levels = smooth cheap blur, texture is half res
-void main() {
-  vec2 p = vec2(gl_FragCoord.x, u_res.y * u_dpr - gl_FragCoord.y) / u_dpr;
-  float best = 1e5; int k = -1;
-  for (int i = 0; i < ${MAX}; i++) { if (i >= u_n) break; float s = sdf(p, u_rect[i], u_rad[i]); if (s < best) { best = s; k = i; } }
-  vec3 bg = blur(p, 11.);
-  bg = mix(bg, blur(p, 24.), .6);
-  bg = mix(bg, blur(p, 48.), .5);
-  bg = mix(vec3(dot(bg, vec3(.299, .587, .114))), bg, .35); // muted, page colours shouldn't bleed into the bar
-  if (k < 0) { o = vec4(bg, 1); return; }
-  vec4 r = u_rect[k]; float R = u_rad[k], e = u_emph[k], tn = u_tone[k], f = smoothstep(.45, .9, u_lum[k]); // brighter backdrop = frostier, less shine
-  bg *= 1. - pow(1. - clamp(best / 9., 0., 1.), 2.) * (.14 + .16 * tn) * step(0., best);
-  if (best > .5) { o = vec4(bg, 1); return; }
-  float cov = clamp(.5 - best, 0., 1.), d = max(-best, 0.);
-  vec2 h = vec2(.5, 0.);
-  vec2 n = normalize(vec2(sdf(p + h.xy, r, R) - sdf(p - h.xy, r, R), sdf(p + h.yx, r, R) - sdf(p - h.yx, r, R)) + 1e-5);
-  vec2 off = n * (6. + 2. * e) * (1. - .6 * f) * pow(1. - clamp(d / 18., 0., 1.), 2.); // 2*6/18 < 1 keeps the mapping monotonic, no mirrored text
-  vec3 c = vec3(0);
-  for (int j = 0; j < 9; j++) { vec2 q = vec2(float(j % 3) - 1., float(j / 3) - 1.) * 2.4; c += vec3(tx(p - off + q).r, tx(p - off * 1.05 + q).g, tx(p - off * 1.1 + q).b); }
-  c /= 9.;
-  c = mix(c, blur(p, 14.), .6 + .3 * f); // wide average stops one small bright button flooding the whole capsule
-  c = mix(vec3(dot(c, vec3(.299, .587, .114))), c, .7 + .06 * e - .2 * f);
-  c = mix(c, mix(vec3(.08, .09, .12), vec3(1.), tn), .55 + .05 * e + .2 * f);
-  float L = max(dot(n, normalize(vec2(-1., -1.))), 0.);
-  c += (pow(1. - clamp(d / 8., 0., 1.), 3.) * .08 * L + .03 * (1. - (p.y - r.y) / r.w)) * (1. - f); // soft inner light, no hard rim line
-  c = clamp(c, 0., 1.); // clamp first or the light-backdrop rim below darkens >1 values back to pure white
-  c = mix(c, c * .9, (1. - smoothstep(0., 1.4, d)) * tn);
-  o = vec4(mix(bg, c, cov), 1);
-}`))
-  gl.linkProgram(pr)
-  gl.useProgram(pr)
-  for (const n of ['u_res', 'u_dpr', 'u_n', 'u_rect', 'u_emph', 'u_rad', 'u_tone', 'u_lum', 'u_tex']) U[n] = gl.getUniformLocation(pr, n)
-  tex = gl.createTexture()
-  gl.bindTexture(gl.TEXTURE_2D, tex)
-  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v)
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([46, 38, 38, 255]))
-  gl.generateMipmap(gl.TEXTURE_2D)
-  tw = th = 1
-  gl.uniform1i(U.u_tex, 0)
-  gl.enable(gl.BLEND)
-  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-}
-
-function collect() {
-  items = [...document.querySelectorAll('.lg')].filter(el => el.offsetWidth).slice(0, MAX).map(el => {
-    const r = el.getBoundingClientRect()
-    return { el, x: r.x, y: r.y, w: r.width, h: r.height, rad: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 10, e: el.classList.contains('active') ? 1 : el.matches(':focus-within') ? .8 : el.matches(':hover') ? .6 : 0 }
-  })
-  want()
-}
-
-const ro = new ResizeObserver(collect)
-function watchRects() {
-  ro.disconnect()
-  ro.observe(document.body)
-  ro.observe(tabsEl)
-  document.querySelectorAll('.lg').forEach(el => ro.observe(el))
-  collect()
-}
-
-function tones() {
-  if (!bits) return
-  const sx = bits.w / innerWidth, sy = bits.h / BH
-  let gs = 0, gn = 0
-  for (let i = 0; i < bits.d.length; i += 64) { gs += .2126 * bits.d[i + 2] + .7152 * bits.d[i + 1] + .0722 * bits.d[i]; gn++ }
-  const g = gs / gn / 255 // mostly the whole strip's brightness, so one bright button on the page can't flip a single capsule white
-  document.body.dataset.tone = g > .6 ? 'light' : g < .45 ? 'dark' : document.body.dataset.tone || 'dark'
-  for (const it of items) {
-    let sum = 0, n = 0
-    for (let y = Math.max(0, Math.floor(it.y * sy)); y < Math.min(bits.h, (it.y + it.h) * sy); y += 4)
-      for (let x = Math.max(0, Math.floor(it.x * sx)); x < Math.min(bits.w, (it.x + it.w) * sx); x += 4) {
-        const i = (y * bits.w + x) * 4
-        sum += .2126 * bits.d[i + 2] + .7152 * bits.d[i + 1] + .0722 * bits.d[i]
-        n++
-      }
-    const l = it.l = .35 * (n ? sum / n / 255 : g) + .65 * g, t = it.el.dataset.tone
-    if (l > .6 && t !== 'light') it.el.dataset.tone = 'light'
-    else if (l < .45 && t !== 'dark') it.el.dataset.tone = 'dark'
-  }
-}
-
-function draw() {
-  raf = 0
-  dpr = devicePixelRatio
-  const W = Math.round(innerWidth * dpr), H = Math.round(BH * dpr)
-  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; gl.viewport(0, 0, W, H) }
-  if (frame) {
-    bits = { w: frame.width, h: frame.height, d: frame.data }
-    frame = null
-    if (tw === bits.w && th === bits.h) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, bits.d)
-    else { tw = bits.w; th = bits.h; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, tw, th, 0, gl.RGBA, gl.UNSIGNED_BYTE, bits.d) }
-    gl.generateMipmap(gl.TEXTURE_2D)
-  }
-  tones()
-  const rects = new Float32Array(MAX * 4), emph = new Float32Array(MAX), rad = new Float32Array(MAX), tone = new Float32Array(MAX), lum = new Float32Array(MAX)
-  items.forEach((it, i) => { rects.set([it.x, it.y, it.w, it.h], i * 4); emph[i] = it.e; rad[i] = it.rad; tone[i] = it.el.dataset.tone === 'light' ? 1 : 0; lum[i] = it.l || 0 })
-  gl.uniform2f(U.u_res, innerWidth, BH)
-  gl.uniform1f(U.u_dpr, dpr)
-  gl.uniform1i(U.u_n, items.length)
-  gl.uniform4fv(U.u_rect, rects)
-  gl.uniform1fv(U.u_emph, emph)
-  gl.uniform1fv(U.u_rad, rad)
-  gl.uniform1fv(U.u_tone, tone)
-  gl.uniform1fv(U.u_lum, lum)
-  gl.clearColor(0, 0, 0, 0)
-  gl.clear(gl.COLOR_BUFFER_BIT)
-  gl.drawArrays(gl.TRIANGLES, 0, 3)
-}
-
-function want() { if (gl && !raf) raf = requestAnimationFrame(draw) }
-
-qat.on('glass:frame', f => { frame = f; want() })
-for (const ev of ['pointerover', 'pointerout', 'focusin', 'focusout']) addEventListener(ev, collect)
-addEventListener('resize', collect)
+const { collect, watchRects, want } = window.QatGlass({ cv, tabsEl, getBH: () => BH })
+const palette = window.QatPalette({ el: palEl, getState: () => state, openPop, fit, mk })
+qat.on('palette:open', palette.open)
 qat.ready()

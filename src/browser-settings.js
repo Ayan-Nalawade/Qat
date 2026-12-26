@@ -27,7 +27,24 @@ function newTabTarget(cfg = {}) {
 const zoomFor = (cfg, url) => bounded(cfg.siteZoom?.[hostOf(url)], .25, 5, 1)
 const javascriptFor = (cfg, url) => cfg.siteJavaScript?.[hostOf(url)] !== false
 const cookiePolicyFor = (cfg, url) => ({ blockThirdParty: cfg.cookiePolicies?.[hostOf(url)]?.blockThirdParty === true })
+const userAgentFor = (cfg, url) => String(cfg.siteUserAgent?.[hostOf(url)] || '')
+
+function darkModeFor(cfg, url) {
+  const mode = cfg.siteDarkMode?.[hostOf(url)]
+  if (mode === 'on' || mode === 'off') return mode
+  return cfg.forceDarkMode ? 'on' : 'auto'
+}
+
+function workspaceFor(cfg, url) {
+  const host = hostOf(url)
+  if (!host || !Array.isArray(cfg.workspaceRules)) return ''
+  const matched = cfg.workspaceRules.find(rule => {
+    const pattern = String(rule?.host || '').replace(/^www\./, '').toLowerCase().trim()
+    return pattern && (host === pattern || host.endsWith('.' + pattern))
+  })
+  return matched?.workspaceId || ''
+}
 const sleepMilliseconds = cfg => bounded(cfg.hibernationMinutes, 1, 1440, 3) * 60000
 const memoryBudget = (cfg, totalBytes) => Math.max(768, totalBytes / 2 ** 20 / 16 * bounded(cfg.memoryMultiplier, .25, 8, 1))
 
-module.exports = { DEFAULT_HOME, hostOf, homePage, newTabTarget, zoomFor, javascriptFor, cookiePolicyFor, sleepMilliseconds, memoryBudget }
+module.exports = { DEFAULT_HOME, hostOf, homePage, newTabTarget, zoomFor, javascriptFor, cookiePolicyFor, userAgentFor, darkModeFor, workspaceFor, sleepMilliseconds, memoryBudget }

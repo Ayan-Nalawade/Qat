@@ -20,7 +20,7 @@ const hostOf = u => {
   if (s.includes('://')) {
     try { return new URL(s).host.toLowerCase() } catch { return '' }
   }
-  if (s.includes(':')) return ''
+  if (/^[^:/]+:(?!\d{1,5}(?:\/|$))/.test(s)) return ''
   return s.toLowerCase().split('/')[0]
 }
 

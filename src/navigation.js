@@ -6,15 +6,32 @@ function toUrl(value) {
   return 'https://www.google.com/search?q=' + encodeURIComponent(s)
 }
 
-function forceHttps(value, knownHosts) {
-  try {
-    const u = new URL(value)
-    const host = u.hostname.replace(/^www\./, '').toLowerCase()
-    const local = /^(localhost|127\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|\[::1\])/.test(host)
-    if (u.protocol !== 'http:' || local || !knownHosts.has(host)) return value
-    u.protocol = 'https:'
-    return u.toString()
-  } catch { return value }
+function isLocalHost(host) {
+  return /^(localhost|127\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|\[::1\]|.*\.(localhost|test|local)$)/.test(host)
 }
 
-module.exports = { toUrl, forceHttps }
+function forceHttps(value, knownHosts) {
+  try {
+    const url = new URL(value)
+    const host = url.hostname.replace(/^www\./, '').toLowerCase()
+    if (url.protocol !== 'http:' || isLocalHost(host) || !knownHosts.has(host)) return value
+    url.protocol = 'https:'
+    return url.toString()
+  } catch {
+    return value
+  }
+}
+
+function upgradeHttpsOnly(value, allowSet = new Set()) {
+  try {
+    const url = new URL(value)
+    const host = url.hostname.replace(/^www\./, '').toLowerCase()
+    if (url.protocol !== 'http:' || isLocalHost(host) || allowSet.has(host)) return value
+    url.protocol = 'https:'
+    return url.toString()
+  } catch {
+    return value
+  }
+}
+
+module.exports = { toUrl, forceHttps, upgradeHttpsOnly, isLocalHost }

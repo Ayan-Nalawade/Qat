@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' qat:; img-src 'self' qat: data:; style-src 'self' qat: 'unsafe-inline'">
+<title>HTTPS-Only Mode Warning</title>
+<link rel="icon" href="qat://settings/shared/icon.png">
+<link rel="stylesheet" href="qat://settings/shared/style.css">
+<link rel="stylesheet" href="qat://settings/settings.css">
+<style>
+main { max-width: 560px; padding-top: 96px; }
+.warn-ico { width: 42px; height: 42px; color: #ff8a65; margin-bottom: 12px; }
+.acts { display: flex; gap: 10px; margin-top: 22px; }
+</style>
+</head>
+<body>
+<main>
+  <svg class="warn-ico" viewBox="0 0 24 24"><path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17h.01"/></svg>
+  <h2>This site does not support HTTPS</h2>
+  <p class="sub">Qat tried upgrading <b id="host">this site</b> to a secure HTTPS connection, but it failed. Continuing over HTTP means your connection won't be encrypted.</p>
+  <div class="acts">
+    <button type="button" class="pill primary" id="back">Go back</button>
+    <button type="button" class="pill danger" id="go">Continue to HTTP (not secure)</button>
+  </div>
+</main>
+<script src="https-warning.js"></script>
+</body>
+</html>

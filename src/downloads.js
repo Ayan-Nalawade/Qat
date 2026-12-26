@@ -48,7 +48,7 @@ const attach = (ses, incog, onUpdate) => {
       rec.state = item.isPaused() ? 'paused' : state;
       onUpdate();
     });
-    item.once('done', (_, state) => {
+    item.on('done', (_, state) => {
       rec.savePath = item.getSavePath();
       rec.receivedBytes = item.getReceivedBytes();
       rec.totalBytes = item.getTotalBytes();

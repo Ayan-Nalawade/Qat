@@ -10,10 +10,91 @@ const conf = () => { try { return JSON.parse(fs.readFileSync(path.join(dir(), 's
 const DNS = 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt' // ~220k ad, tracker and telemetry hosts that easylist skips
 const counts = new Map()
 let allow = new Set(), onCount = () => {}, onHeadersHook = null, blocker, incogBlocker
+const extraBlockers = new WeakMap()
+const extraSessions = new Set()
 try { allow = new Set(JSON.parse(fs.readFileSync(path.join(dir(), 'allow.json'), 'utf8'))) } catch {}
 
-const pageOf = id => { const wc = id && webContents.fromId(id); return wc ? host(wc.getURL()) : '' }
+function pageOf(id) {
+  const contents = id && webContents.fromId(id)
+  return contents && !contents.isDestroyed() ? host(contents.getURL()) : ''
+}
 const on = id => !allow.has(pageOf(id))
+
+// Track unique URLs because some pages retry the same blocked request repeatedly
+function recordBlocked(details, result) {
+  if ((!result.cancel && !result.redirectURL) || !details.webContentsId) return
+  let blockedUrls = counts.get(details.webContentsId)
+  if (!blockedUrls) {
+    blockedUrls = new Set()
+    counts.set(details.webContentsId, blockedUrls)
+  }
+  const previousSize = blockedUrls.size
+  blockedUrls.add(details.url)
+  if (blockedUrls.size !== previousSize) {
+    onCount()
+  }
+}
+
+function wrap(blockerInstance, enableCosmetic) {
+  const origBeforeRequest = blockerInstance.onBeforeRequest
+  const origCosmetic = blockerInstance.onInjectCosmeticFilters
+  const origHeadersReceived = blockerInstance.onHeadersReceived
+
+  blockerInstance.onBeforeRequest = (details, callback) => {
+    if (!on(details.webContentsId)) return callback({})
+    return origBeforeRequest(details, result => {
+      recordBlocked(details, result)
+      callback(result)
+    })
+  }
+
+  blockerInstance.onHeadersReceived = (details, callback) => {
+    const finish = result => {
+      if (result?.cancel) return callback(result)
+      if (!onHeadersHook) return callback(result || {})
+      const mergedHeaders = result?.responseHeaders || details.responseHeaders
+      return onHeadersHook({ ...details, responseHeaders: mergedHeaders }, hookResult => {
+        callback({ ...result, ...hookResult })
+      })
+    }
+    if (on(details.webContentsId) && origHeadersReceived) {
+      origHeadersReceived.call(blockerInstance, details, finish)
+    } else {
+      finish({})
+    }
+  }
+
+  if (enableCosmetic) {
+    blockerInstance.onInjectCosmeticFilters = (event, ...args) => {
+      const senderContents = event.sender
+      if (!on(senderContents.id)) return undefined
+      const safeSender = {
+        insertCSS: (...cssArgs) => senderContents.insertCSS(...cssArgs).catch(() => {}),
+        executeJavaScript: (...jsArgs) => senderContents.executeJavaScript(...jsArgs).catch(() => {}),
+      }
+      return origCosmetic.call(
+        blockerInstance,
+        { frameId: event.frameId, processId: event.processId, sender: safeSender },
+        ...args
+      )
+    }
+  }
+
+  return blockerInstance
+}
+
+function attachExtra(targetSession) {
+  if (!blocker || !targetSession || targetSession === session.defaultSession) return
+  try {
+    const sessionBlocker = wrap(ElectronBlocker.deserialize(blocker.serialize()), false)
+    sessionBlocker.config.loadCosmeticFilters = false
+    extraBlockers.get(targetSession)?.disableBlockingInSession(targetSession)
+    sessionBlocker.enableBlockingInSession(targetSession)
+    extraBlockers.set(targetSession, sessionBlocker)
+  } catch (error) {
+    console.warn('adblock session: ' + error.message)
+  }
+}
 
 async function load(deep) {
   const bin = path.join(dir(), deep ? 'adblock-deep2.bin' : 'adblock.bin')
@@ -22,45 +103,35 @@ async function load(deep) {
   let b
   try { b = deep ? ElectronBlocker.deserialize(await fs.promises.readFile(bin)) : await ElectronBlocker.fromPrebuiltAdsAndTracking(fetch, { path: bin, read: fs.promises.readFile, write: async (f, d) => put(f, d) }) }
   catch (e) { fs.rmSync(bin, { force: true }); throw e } // a broken cache would fail every launch for a week otherwise
-  const count = (d, r) => { if ((r.cancel || r.redirectURL) && d.webContentsId) { const c = counts.get(d.webContentsId) || counts.set(d.webContentsId, new Set()).get(d.webContentsId); c.size !== c.add(d.url).size && onCount() } } // unique urls: some pages retry one blocked url thousands of times
-  const wrap = b => {
-    const req = b.onBeforeRequest, css = b.onInjectCosmeticFilters, hdr = b.onHeadersReceived
-    b.onBeforeRequest = (d, cb) => on(d.webContentsId) ? req(d, r => { count(d, r); cb(r) }) : cb({})
-    b.onHeadersReceived = (d, cb) => {
-      const done = r => onHeadersHook ? onHeadersHook({ ...d, responseHeaders: r?.responseHeaders || d.responseHeaders }, cb2 => cb({ ...r, ...cb2 })) : cb(r || {})
-      on(d.webContentsId) && hdr ? hdr.call(b, d, done) : done({})
-    }
-    b.onInjectCosmeticFilters = (e, ...a) => { // ghostery doesn't await these, a page that breaks a scriptlet would spam unhandled rejections
-      const w = e.sender
-      return on(w.id) ? css.call(b, { frameId: e.frameId, processId: e.processId, sender: { insertCSS: (...x) => w.insertCSS(...x).catch(() => {}), executeJavaScript: (...x) => w.executeJavaScript(...x).catch(() => {}) } }, ...a) : undefined
-    }
-    return b
-  }
-  wrap(b)
+  wrap(b, true)
   const s = session.defaultSession
   blocker?.disableBlockingInSession(s)
   b.enableBlockingInSession(s)
   try {
     const i = session.fromPartition('qat-incognito')
     if (i !== s) {
-      const ib = ElectronBlocker.deserialize(b.serialize()) // separate network-only engine: cosmetic ipcMain handler throws if shared across sessions
+      const ib = wrap(ElectronBlocker.deserialize(b.serialize()), false) // separate network-only engine: cosmetic ipcMain handler throws if shared across sessions
       ib.config.loadCosmeticFilters = false // must be off before enable(), or it hits the same global handler
-      const req = ib.onBeforeRequest, hdr = ib.onHeadersReceived
-      ib.onBeforeRequest = (d, cb) => on(d.webContentsId) ? req(d, r => { count(d, r); cb(r) }) : cb({})
-      ib.onHeadersReceived = (d, cb) => {
-        const done = r => onHeadersHook ? onHeadersHook({ ...d, responseHeaders: r?.responseHeaders || d.responseHeaders }, cb2 => cb({ ...r, ...cb2 })) : cb(r || {})
-        on(d.webContentsId) && hdr ? hdr.call(ib, d, done) : done({})
-      }
       incogBlocker?.disableBlockingInSession(i)
       ib.enableBlockingInSession(i)
       incogBlocker = ib
     }
   } catch (e) { console.warn('adblock incognito: ' + e.message) }
   blocker = b
+  for (const extraSession of extraSessions) {
+    attachExtra(extraSession)
+  }
 }
 
 module.exports = {
   start: (cb, resHook) => { onCount = cb; onHeadersHook = resHook || null; load(!!conf().deepScan).catch(e => console.warn('adblock: ' + e.message)) },
+  enableForSession(targetSession) {
+    if (!targetSession || targetSession === session.defaultSession) return
+    extraSessions.add(targetSession)
+    if (blocker && !extraBlockers.has(targetSession)) {
+      attachExtra(targetSession)
+    }
+  },
   deep: () => !!conf().deepScan,
   async setDeep(v) {
     await load(!!v) // only saved once it actually loaded, going deep offline used to stay on after a restart

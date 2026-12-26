@@ -59,7 +59,8 @@ function extract(f = {}) {
   ]
 }
 
-function classify(facts) {
+function classify(facts = {}) {
+  facts ||= {}
   const x = extract(facts), up = urlProb(facts.url)
   const z = x.reduce((s, v, i) => s + v * W[i], BIAS)
   const fp = 1 / (1 + Math.exp(-Math.max(-20, Math.min(20, z))))

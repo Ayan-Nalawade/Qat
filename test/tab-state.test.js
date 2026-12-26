@@ -15,25 +15,25 @@ const tab = (id, extra = {}) => ({ id, title: 'Tab ' + id, url: 'https://example
 test('tab snapshots include navigation, mute, pin and group state', () => {
   const t = tab(2, { pinned: true, muted: true, groupId: 'blue', view: { webContents: { navigationHistory: { getAllEntries: () => [{ url: 'https://example.com/a' }], getActiveIndex: () => 0 } } } })
   assert.deepEqual(tabSnapshot(t), {
-    url: t.url, title: t.title, favicon: '', pinned: true, muted: true, groupId: 'blue',
+    url: t.url, title: t.title, favicon: '', pinned: true, muted: true, groupId: 'blue', workspaceId: 'default',
     hist: { entries: [{ url: 'https://example.com/a' }], index: 0 },
   })
   assert.equal(tabSnapshot(tab(3, { incog: true })), null, 'incognito is never persisted')
 })
 
 test('session restore keeps the active tab and validates persisted data', () => {
-  const data = sessionData([tab(1), tab(2, { pinned: true }), tab(3, { incog: true })], 2)
+  const data = sessionData([tab(1), tab(2, { pinned: true, groupId: 'blue', workspaceId: 'ws-1' }), tab(3, { incog: true })], 2, { blue: { collapsed: true } })
   assert.equal(data.tabs.length, 2)
   assert.equal(data.active, 1)
   assert.deepEqual(parseSession(JSON.stringify(data)), data)
-  assert.deepEqual(parseSession('{bad'), { version: 1, active: 0, tabs: [] })
-  assert.deepEqual(parseSession(JSON.stringify({ tabs: [{ url: 'javascript:alert(1)' }] })), { version: 1, active: 0, tabs: [] })
+  assert.deepEqual(parseSession('{bad'), { version: 1, active: 0, tabs: [], groups: {} })
+  assert.deepEqual(parseSession(JSON.stringify({ tabs: [{ url: 'javascript:alert(1)' }] })), { version: 1, active: 0, tabs: [], groups: {} })
 })
 
 test('session store round-trips atomically and survives missing files', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qat-session-'))
   const store = new SessionStore(path.join(dir, 'session.json'))
-  assert.deepEqual(store.load(), { version: 1, active: 0, tabs: [] })
+  assert.deepEqual(store.load(), { version: 1, active: 0, tabs: [], groups: {} })
   const data = sessionData([tab(1)], 1)
   store.save(data)
   assert.deepEqual(store.load(), data)
