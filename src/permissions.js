@@ -3,60 +3,106 @@ const path = require('path')
 const { app } = require('electron')
 const put = require('./put')
 
-const PERMS = ['media', 'geolocation', 'notifications', 'clipboard-read', 'clipboard-sanitized-write', 'midi', 'fullscreen', 'openExternal', 'window-management']
-const file = () => path.join(app.getPath('userData'), 'permissions.json')
+const PERMS = [
+  'media',
+  'geolocation',
+  'notifications',
+  'clipboard-read',
+  'clipboard-sanitized-write',
+  'midi',
+  'fullscreen',
+  'openExternal',
+  'window-management',
+]
+const VALID_DECISIONS = new Set(['allow', 'block', 'ask'])
+
+const filePath = () => path.join(app.getPath('userData'), 'permissions.json')
 
 let cache = null
-const load = () => {
+
+function load() {
   if (cache) return cache
-  try { cache = JSON.parse(fs.readFileSync(file(), 'utf8')) } catch { cache = {} }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath(), 'utf8'))
+    cache = parsed && typeof parsed === 'object' ? parsed : {}
+  } catch (err) {
+    if (err.code !== 'ENOENT') console.warn('permissions load: ' + err.message)
+    cache = {}
+  }
   return cache
 }
-const save = () => { try { put(file(), JSON.stringify(cache, null, 2)) } catch {} }
 
-const hostOf = u => {
-  const s = String(u || '').trim()
+function save() {
+  try {
+    put(filePath(), JSON.stringify(cache, null, 2))
+  } catch (err) {
+    console.warn('permissions save: ' + err.message)
+  }
+}
+
+function hostOf(url) {
+  const s = String(url || '').trim()
   if (!s) return ''
   if (s.includes('://')) {
-    try { return new URL(s).host.toLowerCase() } catch { return '' }
+    try {
+      return new URL(s).host.toLowerCase()
+    } catch {
+      return ''
+    }
   }
+  // Reject non-URL schemes (e.g. "data:", "javascript:") while keeping "host:port"
   if (/^[^:/]+:(?!\d{1,5}(?:\/|$))/.test(s)) return ''
   return s.toLowerCase().split('/')[0]
 }
 
-const get = (url, perm) => {
-  const h = hostOf(url)
-  return (h && load()[h]?.[perm]) || 'ask'
+function get(url, perm) {
+  const host = hostOf(url)
+  if (!host || typeof perm !== 'string') return 'ask'
+  return load()[host]?.[perm] || 'ask'
 }
 
-const set = (url, perm, decision) => {
-  const h = hostOf(url)
-  if (!h) return
+function set(url, perm, decision) {
+  const host = hostOf(url)
+  if (!host || typeof perm !== 'string' || !perm || !VALID_DECISIONS.has(decision)) return
   const db = load()
   if (decision === 'ask') {
-    if (db[h]) {
-      delete db[h][perm]
-      if (!Object.keys(db[h]).length) delete db[h]
+    if (db[host]) {
+      delete db[host][perm]
+      if (!Object.keys(db[host]).length) delete db[host]
     }
   } else {
-    db[h] = db[h] || {}
-    db[h][perm] = decision
+    db[host] ||= {}
+    db[host][perm] = decision
   }
   save()
 }
 
-const forHost = url => ({ ...(load()[hostOf(url)] || {}) })
-const all = () => JSON.parse(JSON.stringify(load()))
-const clear = () => { cache = {}; save() }
+function forHost(url) {
+  return { ...(load()[hostOf(url)] || {}) }
+}
 
-const attach = (ses, promptFn) => {
-  ses.setPermissionCheckHandler((wc, perm, origin) => get(origin || wc?.getURL(), perm) !== 'block')
-  ses.setPermissionRequestHandler(async (wc, perm, cb, details) => {
-    const url = details?.requestingUrl || wc?.getURL() || ''
-    const d = get(url, perm)
-    if (d === 'allow') return cb(true)
-    if (d === 'block') return cb(false)
-    try { cb(Boolean(await promptFn(wc, hostOf(url), perm))) } catch { cb(false) }
+function all() {
+  return JSON.parse(JSON.stringify(load()))
+}
+
+function clear() {
+  cache = {}
+  save()
+}
+
+function attach(ses, promptFn) {
+  ses.setPermissionCheckHandler((contents, perm, origin) => get(origin || contents?.getURL(), perm) !== 'block')
+  ses.setPermissionRequestHandler(async (contents, perm, callback, details) => {
+    const url = details?.requestingUrl || contents?.getURL() || ''
+    const decision = get(url, perm)
+    if (decision === 'allow') return callback(true)
+    if (decision === 'block') return callback(false)
+    try {
+      callback(Boolean(await promptFn(contents, hostOf(url), perm)))
+    } catch (err) {
+      console.warn('permissions prompt: ' + err.message)
+      callback(false)
+    }
   })
 }
 

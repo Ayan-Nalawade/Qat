@@ -1,27 +1,79 @@
 const LOOK = `(() => {
-  document.querySelectorAll('[data-qat]').forEach(e => e.removeAttribute('data-qat'))
-  const W = innerWidth, H = innerHeight, out = []
-  const sel = 'a[href],button,input:not([type=hidden]),textarea,select,summary,label[for],[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[role=switch],[role=combobox],[role=textbox],[role=searchbox],[role=slider],[contenteditable=""],[contenteditable=true],[onclick],[tabindex]:not([tabindex="-1"])'
-  for (const el of document.querySelectorAll(sel)) {
-    const r = el.getBoundingClientRect()
-    if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.top > H || r.right < 0 || r.left > W) continue
+  const MAX_ELEMENTS = 250
+  const MAX_NAME_CHARS = 80
+  const MAX_VALUE_CHARS = 50
+  const MAX_TEXT_PREVIEW = 2500
+
+  document.querySelectorAll('[data-qat]').forEach(el => el.removeAttribute('data-qat'))
+  const width = innerWidth
+  const height = innerHeight
+  const out = []
+  const selector = 'a[href],button,input:not([type=hidden]),textarea,select,summary,label[for],[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=option],[role=switch],[role=combobox],[role=textbox],[role=searchbox],[role=slider],[contenteditable=""],[contenteditable=true],[onclick],[tabindex]:not([tabindex="-1"])'
+
+  for (const el of document.querySelectorAll(selector)) {
+    const rect = el.getBoundingClientRect()
+    if (rect.width < 2 || rect.height < 2 || rect.bottom < 0 || rect.top > height || rect.right < 0 || rect.left > width) continue
     const cs = getComputedStyle(el)
     if (cs.visibility === 'hidden' || +cs.opacity === 0) continue
-    const cx = Math.min(W - 1, Math.max(0, r.x + r.width / 2)), cy = Math.min(H - 1, Math.max(0, r.y + r.height / 2)), top = document.elementFromPoint(cx, cy)
-    if (top && top.id !== '__qat' && top !== el && !el.contains(top) && !top.contains(el) && !(el.labels && [...el.labels].some(l => l.contains(top)))) continue
-    const tag = el.tagName.toLowerCase(), field = tag === 'input' || tag === 'textarea' || tag === 'select'
-    const name = (el.getAttribute('aria-label') || el.labels?.[0]?.innerText || el.placeholder || (field ? '' : el.innerText) || el.title || el.alt || el.querySelector?.('img')?.alt || el.name || '').replace(/\\s+/g, ' ').trim().slice(0, 80)
+
+    const cx = Math.min(width - 1, Math.max(0, rect.x + rect.width / 2))
+    const cy = Math.min(height - 1, Math.max(0, rect.y + rect.height / 2))
+    const top = document.elementFromPoint(cx, cy)
+    const labeled = el.labels && [...el.labels].some(lbl => lbl.contains(top))
+    if (top && top.id !== '__qat' && top !== el && !el.contains(top) && !top.contains(el) && !labeled) continue
+
+    const tag = el.tagName.toLowerCase()
+    const isField = tag === 'input' || tag === 'textarea' || tag === 'select'
+    const rawName = el.getAttribute('aria-label')
+      || el.labels?.[0]?.innerText
+      || el.placeholder
+      || (isField ? '' : el.innerText)
+      || el.title
+      || el.alt
+      || el.querySelector?.('img')?.alt
+      || el.name
+      || ''
+    const name = rawName.replace(/\\s+/g, ' ').trim().slice(0, MAX_NAME_CHARS)
+    const val = isField && el.value
+      ? ' value="' + String(tag === 'select' ? el.selectedOptions[0]?.text : el.value).slice(0, MAX_VALUE_CHARS) + '"'
+      : ''
+
     el.setAttribute('data-qat', out.length + 1)
-    out.push('[' + (out.length + 1) + '] ' + (el.getAttribute('role') || tag) + (tag === 'input' ? ':' + el.type : '') + ' "' + name + '"' + (field && el.value ? ' value="' + String(tag === 'select' ? el.selectedOptions[0]?.text : el.value).slice(0, 50) + '"' : '') + (el.checked ? ' checked' : '') + (el.disabled ? ' disabled' : '') + (document.activeElement === el ? ' focused' : '') + ' @' + Math.round(cx) + ',' + Math.round(cy))
-    if (out.length >= 250) break
+    out.push(
+      '[' + (out.length + 1) + '] '
+      + (el.getAttribute('role') || tag)
+      + (tag === 'input' ? ':' + el.type : '')
+      + ' "' + name + '"'
+      + val
+      + (el.checked ? ' checked' : '')
+      + (el.disabled ? ' disabled' : '')
+      + (document.activeElement === el ? ' focused' : '')
+      + ' @' + Math.round(cx) + ',' + Math.round(cy)
+    )
+    if (out.length >= MAX_ELEMENTS) break
   }
+
   const text = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n')
-  return 'url: ' + location.href + '\\ntitle: ' + document.title + '\\nviewport: ' + W + 'x' + H + ', scrolled ' + Math.round(scrollY) + ' of ' + Math.max(0, Math.round(document.documentElement.scrollHeight - H)) + 'px\\n\\nelements:\\n' + (out.join('\\n') || '(none visible)') + '\\n\\ntext (' + text.length + ' chars, use read for all of it):\\n' + text.slice(0, 2500)
+  const maxScroll = Math.max(0, Math.round(document.documentElement.scrollHeight - height))
+  return 'url: ' + location.href
+    + '\\ntitle: ' + document.title
+    + '\\nviewport: ' + width + 'x' + height + ', scrolled ' + Math.round(scrollY) + ' of ' + maxScroll + 'px'
+    + '\\n\\nelements:\\n' + (out.join('\\n') || '(none visible)')
+    + '\\n\\ntext (' + text.length + ' chars, use read for all of it):\\n' + text.slice(0, MAX_TEXT_PREVIEW)
 })()`
 
 const OVERLAY = `(() => {
   if (window.__qatO?.host.isConnected) return
-  const host = document.createElement('div'), root = host.attachShadow({ mode: 'closed' })
+  const POINTER_RESTORE_MS = 1400
+  const TAP_RESET_MS = 600
+  const MIN_MOVE_MS = 240
+  const MAX_MOVE_MS = 720
+  const MOVE_PX_FACTOR = 0.55
+  const MAX_CURVE_BEND = 90
+  const CURVE_BEND_FACTOR = 0.2
+
+  const host = document.createElement('div')
+  const root = host.attachShadow({ mode: 'closed' })
   host.id = '__qat'
   host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647'
   const css = document.createElement('style')
@@ -61,19 +113,35 @@ const OVERLAY = `(() => {
 :host([data-q]) .r,:host([data-q]) .v,:host([data-q]) .p{display:none}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 \`
-  const el = (tag, cls, parent = root) => parent.appendChild(Object.assign(document.createElement(tag), { className: cls })) // no innerHTML, trusted types sites like youtube reject it
+  // Avoid innerHTML because Trusted Types sites like YouTube reject it
+  const el = (tag, cls, parent = root) => parent.appendChild(Object.assign(document.createElement(tag), { className: cls }))
+
   root.append(css)
   el('div', 'v')
   el('i', '', el('div', 'r'))
-  const scan = el('div', 's'), box = el('div', 't'), c = el('div', 'c'), ns = 'http://www.w3.org/2000/svg'
-  const svg = c.appendChild(document.createElementNS(ns, 'svg')), arrow = svg.appendChild(document.createElementNS(ns, 'path'))
+  const scan = el('div', 's')
+  const box = el('div', 't')
+  const c = el('div', 'c')
+  const ns = 'http://www.w3.org/2000/svg'
+  const svg = c.appendChild(document.createElementNS(ns, 'svg'))
+  const arrow = svg.appendChild(document.createElementNS(ns, 'path'))
   svg.setAttribute('viewBox', '0 0 22 22')
-  for (const [k, v] of [['d', 'M3 2v16.6l4.6-4.3 3 6.8 2.9-1.2-3-6.7h6.4z'], ['fill', '#fff'], ['stroke', '#15171c'], ['stroke-width', '1.3'], ['stroke-linejoin', 'round']]) arrow.setAttribute(k, v)
+  const pathAttrs = [
+    ['d', 'M3 2v16.6l4.6-4.3 3 6.8 2.9-1.2-3-6.7h6.4z'],
+    ['fill', '#fff'],
+    ['stroke', '#15171c'],
+    ['stroke-width', '1.3'],
+    ['stroke-linejoin', 'round'],
+  ]
+  for (const [k, v] of pathAttrs) arrow.setAttribute(k, v)
   el('i', 'w', c)
   const tag = el('b', '', c)
+
   const p = el('div', 'p')
   el('div', 'o', p)
-  const x = el('div', 'x', p), meta = el('small', '', x), label = el('span', '', x)
+  const x = el('div', 'x', p)
+  const meta = el('small', '', x)
+  const label = el('span', '', x)
   el('i', 'sep', p)
   const stop = el('button', '', p)
   el('i', '', stop)
@@ -81,40 +149,114 @@ const OVERLAY = `(() => {
   stop.onclick = () => console.log('__qat:stop')
   label.textContent = 'Getting started'
   document.documentElement.append(host)
-  const t0 = Date.now(), iv = setInterval(() => tick(), 1000)
-  let n = 0, at = null, pt
-  const tick = () => { if (!host.isConnected) return clearInterval(iv); const s = Math.floor((Date.now() - t0) / 1000); meta.textContent = 'Qat is browsing · step ' + Math.max(1, n) + ' · ' + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') }
+
+  const t0 = Date.now()
+  let n = 0
+  let at = null
+  let pt = null
+
+  const tick = () => {
+    if (!host.isConnected) return clearInterval(iv)
+    const sec = Math.floor((Date.now() - t0) / 1000)
+    const min = Math.floor(sec / 60)
+    const rem = String(sec % 60).padStart(2, '0')
+    meta.textContent = 'Qat is browsing · step ' + Math.max(1, n) + ' · ' + min + ':' + rem
+  }
+  const iv = setInterval(() => tick(), 1000)
   tick()
+
   window.__qatO = {
     host,
-    say(t) { if (label.textContent !== t) { label.textContent = t; label.classList.remove('in'); void label.offsetWidth; label.classList.add('in') } },
+    say(t) {
+      if (label.textContent === t) return
+      label.textContent = t
+      label.classList.remove('in')
+      void label.offsetWidth
+      label.classList.add('in')
+    },
     step(t, look) {
       n++
       tick()
       this.say(t)
       box.classList.remove('on')
-      if (look) { scan.classList.remove('go'); void scan.offsetWidth; scan.classList.add('go') }
+      if (look) {
+        scan.classList.remove('go')
+        void scan.offsetWidth
+        scan.classList.add('go')
+      }
     },
-    move(tx, ty, r, verb, tap, say) { // curved glide, returns duration so click lands with cursor
+    // Curved glide returning duration so clicks land with the cursor
+    move(tx, ty, r, verb, tap, say) {
       if (say) this.say(say)
       p.style.pointerEvents = 'none'
       clearTimeout(pt)
-      pt = setTimeout(() => { p.style.pointerEvents = '' }, 1400)
+      pt = setTimeout(() => {
+        p.style.pointerEvents = ''
+      }, POINTER_RESTORE_MS)
       tag.textContent = verb || 'Qat'
-      const [fx, fy] = at || [innerWidth / 2, innerHeight - 90], d = Math.hypot(tx - fx, ty - fy) || 1, ms = Math.round(Math.min(720, 240 + d * .55)), bend = Math.min(90, d * .2)
+
+      const [fx, fy] = at || [innerWidth / 2, innerHeight - 90]
+      const dist = Math.hypot(tx - fx, ty - fy) || 1
+      const ms = Math.round(Math.min(MAX_MOVE_MS, MIN_MOVE_MS + dist * MOVE_PX_FACTOR))
+      const bend = Math.min(MAX_CURVE_BEND, dist * CURVE_BEND_FACTOR)
+      const cx = (fx + tx) / 2 - ((ty - fy) / dist) * bend
+      const cy = (fy + ty) / 2 + ((tx - fx) / dist) * bend
       at = [tx, ty]
-      c.style.offsetPath = 'path("M' + fx + ' ' + fy + ' Q' + ((fx + tx) / 2 - (ty - fy) / d * bend) + ' ' + ((fy + ty) / 2 + (tx - fx) / d * bend) + ' ' + tx + ' ' + ty + '")'
+
+      c.style.offsetPath = 'path("M' + fx + ' ' + fy + ' Q' + cx + ' ' + cy + ' ' + tx + ' ' + ty + '")'
       c.style.opacity = 1
-      c.animate([{ offsetDistance: '0%' }, { offsetDistance: '100%' }], { duration: ms, easing: 'cubic-bezier(.45,.05,.2,1)', fill: 'forwards' })
+      c.animate(
+        [{ offsetDistance: '0%' }, { offsetDistance: '100%' }],
+        { duration: ms, easing: 'cubic-bezier(.45,.05,.2,1)', fill: 'forwards' }
+      )
+
       box.classList.remove('on')
-      if (r) setTimeout(() => { Object.assign(box.style, { left: r[0] - 5 + 'px', top: r[1] - 5 + 'px', width: r[2] + 10 + 'px', height: r[3] + 10 + 'px', borderRadius: Math.min(14, r[3] / 2 + 5) + 'px' }); box.classList.add('on') }, ms * .55)
-      if (tap) setTimeout(() => { c.classList.remove('tap'); void c.offsetWidth; c.classList.add('tap'); setTimeout(() => c.classList.remove('tap'), 600) }, ms)
+      if (r) {
+        setTimeout(() => {
+          Object.assign(box.style, {
+            left: r[0] - 5 + 'px',
+            top: r[1] - 5 + 'px',
+            width: r[2] + 10 + 'px',
+            height: r[3] + 10 + 'px',
+            borderRadius: Math.min(14, r[3] / 2 + 5) + 'px',
+          })
+          box.classList.add('on')
+        }, ms * 0.55)
+      }
+      if (tap) {
+        setTimeout(() => {
+          c.classList.remove('tap')
+          void c.offsetWidth
+          c.classList.add('tap')
+          setTimeout(() => c.classList.remove('tap'), TAP_RESET_MS)
+        }, ms)
+      }
       return ms
     },
   }
 })()`
 
-const keyCode = k => !k ? '' : ({ arrowup: 'Up', arrowdown: 'Down', arrowleft: 'Left', arrowright: 'Right', esc: 'Escape', return: 'Enter', ' ': 'Space', space: 'Space', del: 'Delete', ctrl: 'Control', cmd: 'Meta' })[k.toLowerCase()] || (k.length === 1 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1))
+const KEY_ALIASES = {
+  arrowup: 'Up',
+  arrowdown: 'Down',
+  arrowleft: 'Left',
+  arrowright: 'Right',
+  esc: 'Escape',
+  return: 'Enter',
+  ' ': 'Space',
+  space: 'Space',
+  del: 'Delete',
+  ctrl: 'Control',
+  cmd: 'Meta',
+}
+
+function keyCode(key) {
+  if (!key) return ''
+  const mapped = KEY_ALIASES[key.toLowerCase()]
+  if (mapped) return mapped
+  return key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1)
+}
+
 const MODS = { control: 'control', ctrl: 'control', shift: 'shift', alt: 'alt', meta: 'meta', cmd: 'meta' }
 
 module.exports = { LOOK, OVERLAY, keyCode, MODS }

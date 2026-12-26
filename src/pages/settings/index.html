@@ -7,8 +7,9 @@
 <link rel="icon" href="qat://settings/shared/icon.png">
 <link rel="stylesheet" href="qat://settings/shared/style.css">
 <link rel="stylesheet" href="settings.css">
+<link rel="stylesheet" href="page.css">
 </head>
-<body>
+<body class="settings-page">
 <nav>
   <div class="brand"><img src="qat://settings/shared/icon.png" alt=""><span>Qat</span></div>
   <a href="qat://settings" class="on">Settings</a>
@@ -20,120 +21,135 @@
   <a href="qat://extensions">Extensions</a>
 </nav>
 <main>
-  <h2>Settings</h2>
-  <div class="box">
-    <div class="hd">Browsing</div>
-    <label class="item">
-      <span class="txt"><b>Deep scan</b><small>Bigger block lists for ads the normal ones miss. About 20 MB more RAM.</small><small class="note" id="deep-note"></small></span>
-      <input id="deep" class="sw" type="checkbox">
-    </label>
-    <label class="item">
-      <span class="txt"><b>Scam check</b><small>Checks sites Qat doesn't know for scams and phishing.</small></span>
-      <input id="scam" class="sw" type="checkbox">
-    </label>
-    <label class="item">
-      <span class="txt"><b>Force HTTPS</b><small>Upgrade HTTP sites to HTTPS automatically and warn before falling back to HTTP.</small></span>
-      <input id="force-https" class="sw" type="checkbox">
-    </label>
-    <label class="item">
-      <span class="txt"><b>Force dark mode</b><small>Apply dark mode to websites by default (override per site from the site info icon).</small></span>
-      <input id="force-dark" class="sw" type="checkbox">
-    </label>
-    <label class="item">
-      <span class="txt"><b>Show bookmarks bar</b><small>Always show the bookmarks bar below tabs (Ctrl+Shift+B).</small></span>
-      <input id="bm-bar" class="sw" type="checkbox">
-    </label>
-    <label class="item">
-      <span class="txt"><b>Home page</b><small>Opened when clicking the Home button or pressing Alt+Home.</small></span>
-      <input id="home-url" class="ctl" type="url" placeholder="https://www.google.com" style="width:240px;flex:none">
-    </label>
-    <label class="item">
-      <span class="txt"><b>New tab page</b><small>Choose what opens in a new tab.</small></span>
-      <select id="ntp" class="ctl">
-        <option value="home">Home page</option>
-        <option value="bookmarks">Bookmarks</option>
-        <option value="history">History</option>
-        <option value="blank">Blank page</option>
-        <option value="custom">Custom URL</option>
-      </select>
-    </label>
-    <label class="item" id="ntp-custom-row" hidden>
-      <span class="txt"><b>Custom new tab URL</b></span>
-      <input id="ntp-custom" class="ctl" type="url" placeholder="https://example.com" style="width:240px;flex:none">
-    </label>
-    <label class="item">
-      <span class="txt"><b>Tab sleep timeout</b><small>Minutes before inactive background tabs sleep to save RAM.</small></span>
-      <input id="sleep-min" class="ctl" type="number" min="1" max="1440" style="width:88px;flex:none">
-    </label>
-    <label class="item">
-      <span class="txt"><b>Built-in offline scam checker</b><small>Runs a fast local ML classifier with zero lag. Turn off to use your AI provider instead.</small></span>
-      <input id="offline-scam" class="sw" type="checkbox">
-    </label>
-    <label class="item">
-      <span class="txt"><b>Anti-fingerprinting</b><small>Randomize canvas, WebGL, and audio fingerprints per session.</small></span>
-      <input id="anti-fp" class="sw" type="checkbox">
-    </label>
-    <label class="item">
-      <span class="txt"><b>Block cookie banners</b><small>Automatically hide or reject annoying cookie consent popups.</small></span>
-      <input id="cookie-banners" class="sw" type="checkbox">
-    </label>
-    <label class="item">
-      <span class="txt"><b>Vertical tabs</b><small>Show tabs in a collapsible sidebar with workspaces.</small></span>
-      <input id="vtabs" class="sw" type="checkbox">
-    </label>
-    <label class="item">
-      <span class="txt"><b>Liquid glass</b><small>Adjust the refraction and translucency strength of the toolbar and panels.</small></span>
-      <span class="row" style="flex:none;gap:10px">
-        <input id="glass-level" type="range" min="0" max="100" step="5" style="width:140px;accent-color:var(--on);cursor:pointer">
-        <span id="glass-val" class="st" style="min-width:36px;text-align:right"></span>
-      </span>
-    </label>
+  <header class="settings-header">
+    <div class="settings-title">
+      <h2>Settings</h2>
+      <span id="ver" class="ver-badge"></span>
+    </div>
+    <div class="settings-search-wrap">
+      <input id="settings-search" class="ctl" type="search" placeholder="Search settings..." autocomplete="off" spellcheck="false" aria-label="Search settings">
+    </div>
+  </header>
+
+  <div class="settings-grid">
+    <section class="box">
+      <div class="hd">Appearance &amp; Layout</div>
+      <div class="items-list">
+        <label class="item">
+          <span class="txt"><b>Liquid glass</b><small>Adjust the refraction and translucency strength of the toolbar and panels.</small></span>
+          <span class="row glass-ctl">
+            <input id="glass-level" type="range" min="0" max="100" step="5">
+            <span id="glass-val" class="st glass-val"></span>
+          </span>
+        </label>
+        <label class="item">
+          <span class="txt"><b>Force dark mode</b><small>Apply dark mode to websites by default (override per site from the site info icon).</small></span>
+          <input id="force-dark" class="sw" type="checkbox">
+        </label>
+        <label class="item">
+          <span class="txt"><b>Vertical tabs</b><small>Show tabs in a collapsible sidebar with workspaces.</small></span>
+          <input id="vtabs" class="sw" type="checkbox">
+        </label>
+        <label class="item">
+          <span class="txt"><b>Show bookmarks bar</b><small>Always show the bookmarks bar below tabs (Ctrl+Shift+B).</small></span>
+          <input id="bm-bar" class="sw" type="checkbox">
+        </label>
+      </div>
+    </section>
+
+    <section class="box">
+      <div class="hd">Startup &amp; Tabs</div>
+      <div class="items-list">
+        <label class="item">
+          <span class="txt"><b>Home page</b><small>Opened when clicking the Home button or pressing Alt+Home.</small></span>
+          <input id="home-url" class="ctl ctl-url" type="url" placeholder="https://www.google.com">
+        </label>
+        <label class="item">
+          <span class="txt"><b>New tab page</b><small>Choose what opens in a new tab.</small></span>
+          <select id="ntp" class="ctl ctl-sel">
+            <option value="home">Home page</option>
+            <option value="bookmarks">Bookmarks</option>
+            <option value="history">History</option>
+            <option value="blank">Blank page</option>
+            <option value="custom">Custom URL</option>
+          </select>
+        </label>
+        <label class="item" id="ntp-custom-row" hidden>
+          <span class="txt"><b>Custom new tab URL</b></span>
+          <input id="ntp-custom" class="ctl ctl-url" type="url" placeholder="https://example.com">
+        </label>
+        <label class="item">
+          <span class="txt"><b>Tab sleep timeout</b><small>Minutes before inactive background tabs sleep to save RAM.</small></span>
+          <input id="sleep-min" class="ctl ctl-num" type="number" min="1" max="1440">
+        </label>
+      </div>
+    </section>
+
+    <section class="box span-2">
+      <div class="hd">Privacy &amp; Security</div>
+      <div class="items-grid">
+        <label class="item">
+          <span class="txt"><b>Deep scan</b><small>Bigger block lists for ads the normal ones miss. About 20 MB more RAM.</small><small class="note" id="deep-note"></small></span>
+          <input id="deep" class="sw" type="checkbox">
+        </label>
+        <label class="item">
+          <span class="txt"><b>Scam check</b><small>Checks sites Qat doesn't know for scams and phishing.</small></span>
+          <input id="scam" class="sw" type="checkbox">
+        </label>
+        <label class="item">
+          <span class="txt"><b>Built-in offline scam checker</b><small>Runs a fast local ML classifier with zero lag. Turn off to use your AI provider instead.</small></span>
+          <input id="offline-scam" class="sw" type="checkbox">
+        </label>
+        <label class="item">
+          <span class="txt"><b>Force HTTPS</b><small>Upgrade HTTP sites to HTTPS automatically and warn before falling back to HTTP.</small></span>
+          <input id="force-https" class="sw" type="checkbox">
+        </label>
+        <label class="item">
+          <span class="txt"><b>Anti-fingerprinting</b><small>Randomize canvas, WebGL, and audio fingerprints per session.</small></span>
+          <input id="anti-fp" class="sw" type="checkbox">
+        </label>
+        <label class="item">
+          <span class="txt"><b>Block cookie banners</b><small>Automatically hide or reject annoying cookie consent popups.</small></span>
+          <input id="cookie-banners" class="sw" type="checkbox">
+        </label>
+      </div>
+    </section>
+
+    <section class="box span-2" id="ai-section">
+      <div class="hd ai-hd">
+        <span>AI Assistant</span>
+        <label class="ai-active" for="active">
+          <span>Active provider</span>
+          <select id="active" class="ctl"></select>
+        </label>
+      </div>
+      <div id="cards"></div>
+    </section>
+
+    <section class="box span-2">
+      <div class="hd">System &amp; Tools</div>
+      <div class="items-grid">
+        <div class="item">
+          <span class="txt"><b>Check for updates</b><small>Download and install the latest version from GitHub.</small><small class="note" id="updater-note"></small></span>
+          <button type="button" class="pill" id="updater">Check</button>
+        </div>
+        <div class="item">
+          <span class="txt"><b>Site safety</b><small>Review cached verdicts from Qat's safety scanner.</small></span>
+          <button type="button" class="pill" data-open="qat://safety">Open</button>
+        </div>
+        <div class="item">
+          <span class="txt"><b>Task manager</b><small>Inspect per-process CPU and memory usage.</small></span>
+          <button type="button" class="pill" data-open="qat://tasks">Open</button>
+        </div>
+        <div class="item">
+          <span class="txt"><b>Reset Qat</b><small>Wipes everything and restarts.</small></span>
+          <button type="button" class="pill danger" id="reset-btn">Reset</button>
+        </div>
+      </div>
+    </section>
   </div>
-  <div class="box">
-    <div class="hd">Data &amp; Tools</div>
-    <div class="item">
-      <span class="txt"><b>Downloads</b><small>View and manage downloaded files.</small></span>
-      <button type="button" class="pill" data-open="qat://downloads">Open</button>
-    </div>
-    <div class="item">
-      <span class="txt"><b>Passwords</b><small>Manage saved logins and credentials.</small></span>
-      <button type="button" class="pill" data-open="qat://passwords">Open</button>
-    </div>
-    <div class="item">
-      <span class="txt"><b>Clear browsing data</b><small>Erase history, cookies, cache, and site data.</small></span>
-      <button type="button" class="pill" data-open="qat://clear-data">Open</button>
-    </div>
-    <div class="item">
-      <span class="txt"><b>Site safety history</b><small>Review cached verdicts from Qat's safety scanner.</small></span>
-      <button type="button" class="pill" data-open="qat://safety">Open</button>
-    </div>
-    <div class="item">
-      <span class="txt"><b>Task manager</b><small>Inspect per-process CPU and memory usage.</small></span>
-      <button type="button" class="pill" data-open="qat://tasks">Open</button>
-    </div>
-  </div>
-  <div class="box">
-    <div class="hd">AI</div>
-    <label class="item">
-      <span class="txt"><b>Provider</b></span>
-      <select id="active" class="ctl"></select>
-    </label>
-    <div id="cards"></div>
-  </div>
-  <div class="box">
-    <div class="hd">Qat</div>
-    <div class="item">
-      <span class="txt"><b>Version</b><small id="ver"></small></span>
-    </div>
-    <div class="item">
-      <span class="txt"><b>Reset Qat</b><small>Wipes everything and restarts.</small></span>
-      <button type="button" class="pill danger" id="reset-btn">Reset</button>
-    </div>
-    <div class="item">
-      <span class="txt"><b>Check for updates</b><small>Download and install the latest version from GitHub.</small><small class="note" id="updater-note"></small></span>
-      <button type="button" class="pill" id="updater">Check</button>
-    </div>
-  </div>
+
+  <div id="settings-empty" class="settings-empty" hidden>No matching settings</div>
 </main>
 <script src="qat://settings/shared/picker.js"></script>
 <script src="settings.js"></script>

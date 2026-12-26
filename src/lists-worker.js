@@ -1,11 +1,20 @@
-const fs = require('fs')
 const { FiltersEngine, fetchLists } = require('@ghostery/adblocker')
-process.parentPort.once('message', async ({ data: { bin, lists } }) => {
+const put = require('./put')
+
+process.parentPort.once('message', async ({ data: msg }) => {
   try {
-    const e = FiltersEngine.parse((await fetchLists(fetch, lists)).join('\n'), { enableMutationObserver: true, loadExtendedSelectors: true }) // isolated process so ~240k rule parse memory dies on exit
-    const tmp = bin + '.' + process.pid + '.tmp'
-    fs.writeFileSync(tmp, e.serialize())
-    fs.renameSync(tmp, bin)
-    process.parentPort.postMessage('')
-  } catch (err) { process.parentPort.postMessage(err?.message || 'Filter build failed') }
+    if (!msg?.bin || !Array.isArray(msg.lists)) {
+      throw new Error('Invalid filter build request')
+    }
+    const rawLists = await fetchLists(fetch, msg.lists)
+    // isolated process so ~240k rule parse memory dies on exit
+    const engine = FiltersEngine.parse(rawLists.join('\n'), {
+      enableMutationObserver: true,
+      loadExtendedSelectors: true,
+    })
+    put(msg.bin, engine.serialize())
+    process.parentPort.postMessage({ ok: true })
+  } catch (err) {
+    process.parentPort.postMessage({ error: err?.message || 'Filter build failed' })
+  }
 })

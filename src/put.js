@@ -1,2 +1,8 @@
 const fs = require('fs')
-module.exports = (f, data) => { const t = f + '.' + process.pid + '.tmp'; fs.writeFileSync(t, data); fs.renameSync(t, f) } // atomic write avoids half-written json on crash
+
+// Atomic write via PID-scoped temp file avoids half-written JSON on crash.
+module.exports = (filePath, content) => {
+  const tmpPath = `${filePath}.${process.pid}.tmp`
+  fs.writeFileSync(tmpPath, content)
+  fs.renameSync(tmpPath, filePath)
+}

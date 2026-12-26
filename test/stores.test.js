@@ -43,3 +43,15 @@ test('bookmark replace is used for exact gist restores', () => {
   assert.deepEqual(bm.all(), [{ url: 'https://new.example', title: 'New', folder: 'Work', icon: '' }])
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+test('bookmark reorderFolder places folder before top-level bookmark when beforeFolder is null', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qat-bookmarks-order-'))
+  const bm = load('bookmarks', dir)
+  bm.replace([
+    { url: 'https://top.example', title: 'Top', folder: '', icon: '' },
+    { url: 'https://work.example', title: 'Work', folder: 'Work', icon: '' },
+  ])
+  bm.reorderFolder('Work', 'https://top.example', null)
+  assert.deepEqual(bm.all().map(b => b.url), ['https://work.example', 'https://top.example'])
+  fs.rmSync(dir, { recursive: true, force: true })
+})

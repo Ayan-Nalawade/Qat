@@ -3,7 +3,9 @@ const targetUrl = params.get('url') || ''
 
 try {
   document.getElementById('host').textContent = new URL(targetUrl).hostname
-} catch {}
+} catch {
+  // keep fallback "this site" label when url param is missing or invalid
+}
 
 document.getElementById('back').onclick = () => {
   if (history.length > 2) {

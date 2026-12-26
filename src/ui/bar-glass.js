@@ -1,21 +1,44 @@
 window.QatGlass = function initBarGlass({ cv, tabsEl, getBH }) {
-  const MAX = 32
+  const MAX_SLABS = 32
+  const GLASS_MIN = 0.01
+  const TONE_LIGHT = 0.6
+  const TONE_DARK = 0.45
+  const GLOBAL_LUMA_STRIDE = 64
+  const LOCAL_PIXEL_STEP = 4
+  const LOCAL_LUMA_WEIGHT = 0.35
+  const GLOBAL_LUMA_WEIGHT = 0.65
+
   const solid = matchMedia('(prefers-reduced-transparency: reduce)').matches
   document.body.classList.toggle('solid', solid)
   const gl = solid ? null : cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false })
   document.body.classList.toggle('solid', !gl)
   cv.addEventListener('webglcontextlost', () => document.body.classList.add('solid'))
-  let items = [], frame = null, bits = null, tw = 0, th = 0, raf = 0, dpr = 1, glass = 1
+
+  let items = []
+  let frame = null
+  let bits = null
+  let tw = 0
+  let th = 0
+  let raf = 0
+  let dpr = 1
+  let glass = 1
   const U = {}
 
   if (gl) {
-    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s)); return s }
-    const pr = gl.createProgram()
-    gl.attachShader(pr, sh(gl.VERTEX_SHADER, `#version 300 es
+    const compileShader = (type, src) => {
+      const s = gl.createShader(type)
+      gl.shaderSource(s, src)
+      gl.compileShader(s)
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(s))
+      return s
+    }
+
+    const program = gl.createProgram()
+    gl.attachShader(program, compileShader(gl.VERTEX_SHADER, `#version 300 es
 void main() { vec2 v = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(v * 2. - 1., 0, 1); }`))
-    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, `#version 300 es
+    gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, `#version 300 es
 precision highp float;
-uniform vec2 u_res; uniform float u_dpr; uniform float u_glass; uniform int u_n; uniform vec4 u_rect[${MAX}]; uniform float u_emph[${MAX}]; uniform float u_rad[${MAX}]; uniform float u_tone[${MAX}]; uniform float u_lum[${MAX}]; uniform sampler2D u_tex;
+uniform vec2 u_res; uniform float u_dpr; uniform float u_glass; uniform int u_n; uniform vec4 u_rect[${MAX_SLABS}]; uniform float u_emph[${MAX_SLABS}]; uniform float u_rad[${MAX_SLABS}]; uniform float u_tone[${MAX_SLABS}]; uniform float u_lum[${MAX_SLABS}]; uniform sampler2D u_tex;
 out vec4 o;
 float sdf(vec2 p, vec4 r, float rad) { vec2 b = r.zw * .5; rad = min(rad, min(b.x, b.y)); vec2 q = abs(p - r.xy - b) - (b - rad); return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - rad; }
 vec3 tx(vec2 p) { return texture(u_tex, clamp(vec2(p.x, u_res.y - p.y) / u_res, 0., 1.)).bgr; }
@@ -23,7 +46,7 @@ vec3 blur(vec2 p, float r) { return textureLod(u_tex, clamp(vec2(p.x, u_res.y - 
 void main() {
   vec2 p = vec2(gl_FragCoord.x, u_res.y * u_dpr - gl_FragCoord.y) / u_dpr;
   float best = 1e5; int k = -1;
-  for (int i = 0; i < ${MAX}; i++) { if (i >= u_n) break; float s = sdf(p, u_rect[i], u_rad[i]); if (s < best) { best = s; k = i; } }
+  for (int i = 0; i < ${MAX_SLABS}; i++) { if (i >= u_n) break; float s = sdf(p, u_rect[i], u_rad[i]); if (s < best) { best = s; k = i; } }
   vec3 bg = blur(p, 11.);
   bg = mix(bg, blur(p, 24.), .6);
   bg = mix(bg, blur(p, 48.), .5);
@@ -50,25 +73,50 @@ void main() {
   c = mix(c, c * .9, (1. - smoothstep(0., 1.4, d)) * tn);
   o = vec4(mix(bg, c, cov), 1);
 }`))
-    gl.linkProgram(pr)
-    gl.useProgram(pr)
-    for (const n of ['u_res', 'u_dpr', 'u_glass', 'u_n', 'u_rect', 'u_emph', 'u_rad', 'u_tone', 'u_lum', 'u_tex']) U[n] = gl.getUniformLocation(pr, n)
+    gl.linkProgram(program)
+    gl.useProgram(program)
+
+    const uniforms = ['u_res', 'u_dpr', 'u_glass', 'u_n', 'u_rect', 'u_emph', 'u_rad', 'u_tone', 'u_lum', 'u_tex']
+    for (const name of uniforms) U[name] = gl.getUniformLocation(program, name)
+
     const tex = gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D, tex)
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v)
+    const texParams = [
+      [gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR],
+      [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+      [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+    ]
+    for (const [k, v] of texParams) gl.texParameteri(gl.TEXTURE_2D, k, v)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([46, 38, 38, 255]))
     gl.generateMipmap(gl.TEXTURE_2D)
-    tw = th = 1
+    tw = 1
+    th = 1
     gl.uniform1i(U.u_tex, 0)
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   }
 
   function collect() {
-    items = [...document.querySelectorAll('.lg')].filter(el => el.offsetWidth).slice(0, MAX).map(el => {
-      const r = el.getBoundingClientRect()
-      return { el, x: r.x, y: r.y, w: r.width, h: r.height, rad: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 10, e: el.classList.contains('active') ? 1 : el.matches(':focus-within') ? .8 : el.matches(':hover') ? .6 : 0 }
-    })
+    items = [...document.querySelectorAll('.lg')]
+      .filter(el => el.offsetWidth)
+      .slice(0, MAX_SLABS)
+      .map(el => {
+        const rect = el.getBoundingClientRect()
+        const emph = el.classList.contains('active') ? 1
+          : el.matches(':focus-within') ? 0.8
+          : el.matches(':hover') ? 0.6
+          : 0
+        return {
+          el,
+          x: rect.x,
+          y: rect.y,
+          w: rect.width,
+          h: rect.height,
+          rad: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 10,
+          e: emph,
+        }
+      })
     want()
   }
 
@@ -84,47 +132,88 @@ void main() {
   function tones() {
     if (document.body.classList.contains('incog')) {
       document.body.dataset.tone = 'dark'
-      for (const it of items) it.el.dataset.tone = 'dark'
+      for (const slab of items) slab.el.dataset.tone = 'dark'
       return
     }
     if (!bits) return
-    const BH = getBH(), sx = bits.w / innerWidth, sy = bits.h / BH
-    let gs = 0, gn = 0
-    for (let i = 0; i < bits.d.length; i += 64) { gs += .2126 * bits.d[i + 2] + .7152 * bits.d[i + 1] + .0722 * bits.d[i]; gn++ }
-    const g = gs / gn / 255
-    document.body.dataset.tone = g > .6 ? 'light' : g < .45 ? 'dark' : document.body.dataset.tone || 'dark'
-    for (const it of items) {
-      let sum = 0, n = 0
-      for (let y = Math.max(0, Math.floor(it.y * sy)); y < Math.min(bits.h, (it.y + it.h) * sy); y += 4)
-        for (let x = Math.max(0, Math.floor(it.x * sx)); x < Math.min(bits.w, (it.x + it.w) * sx); x += 4) {
+
+    const barHeight = getBH()
+    const sx = bits.w / innerWidth
+    const sy = bits.h / barHeight
+    let globalSum = 0
+    let globalCount = 0
+    for (let i = 0; i < bits.d.length; i += GLOBAL_LUMA_STRIDE) {
+      globalSum += 0.2126 * bits.d[i + 2] + 0.7152 * bits.d[i + 1] + 0.0722 * bits.d[i]
+      globalCount++
+    }
+    const globalLuma = globalSum / globalCount / 255
+    document.body.dataset.tone = globalLuma > TONE_LIGHT
+      ? 'light'
+      : globalLuma < TONE_DARK
+        ? 'dark'
+        : document.body.dataset.tone || 'dark'
+
+    for (const slab of items) {
+      let sum = 0
+      let count = 0
+      const yEnd = Math.min(bits.h, (slab.y + slab.h) * sy)
+      const xEnd = Math.min(bits.w, (slab.x + slab.w) * sx)
+      for (let y = Math.max(0, Math.floor(slab.y * sy)); y < yEnd; y += LOCAL_PIXEL_STEP) {
+        for (let x = Math.max(0, Math.floor(slab.x * sx)); x < xEnd; x += LOCAL_PIXEL_STEP) {
           const i = (y * bits.w + x) * 4
-          sum += .2126 * bits.d[i + 2] + .7152 * bits.d[i + 1] + .0722 * bits.d[i]
-          n++
+          sum += 0.2126 * bits.d[i + 2] + 0.7152 * bits.d[i + 1] + 0.0722 * bits.d[i]
+          count++
         }
-      const l = it.l = .35 * (n ? sum / n / 255 : g) + .65 * g, t = it.el.dataset.tone
-      if (l > .6 && t !== 'light') it.el.dataset.tone = 'light'
-      else if (l < .45 && t !== 'dark') it.el.dataset.tone = 'dark'
+      }
+      const localLuma = count ? sum / count / 255 : globalLuma
+      const blended = LOCAL_LUMA_WEIGHT * localLuma + GLOBAL_LUMA_WEIGHT * globalLuma
+      slab.l = blended
+      const currentTone = slab.el.dataset.tone
+      if (blended > TONE_LIGHT && currentTone !== 'light') slab.el.dataset.tone = 'light'
+      else if (blended < TONE_DARK && currentTone !== 'dark') slab.el.dataset.tone = 'dark'
     }
   }
 
   function draw() {
     raf = 0
-    if (glass <= 0.01) return
-    const BH = getBH()
+    if (glass <= GLASS_MIN) return
+    const barHeight = getBH()
     dpr = devicePixelRatio
-    const W = Math.round(innerWidth * dpr), H = Math.round(BH * dpr)
-    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; gl.viewport(0, 0, W, H) }
+    const width = Math.round(innerWidth * dpr)
+    const height = Math.round(barHeight * dpr)
+    if (cv.width !== width || cv.height !== height) {
+      cv.width = width
+      cv.height = height
+      gl.viewport(0, 0, width, height)
+    }
     if (frame) {
       bits = { w: frame.width, h: frame.height, d: frame.data }
       frame = null
-      if (tw === bits.w && th === bits.h) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, bits.d)
-      else { tw = bits.w; th = bits.h; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, tw, th, 0, gl.RGBA, gl.UNSIGNED_BYTE, bits.d) }
+      if (tw === bits.w && th === bits.h) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, tw, th, gl.RGBA, gl.UNSIGNED_BYTE, bits.d)
+      } else {
+        tw = bits.w
+        th = bits.h
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, tw, th, 0, gl.RGBA, gl.UNSIGNED_BYTE, bits.d)
+      }
       gl.generateMipmap(gl.TEXTURE_2D)
     }
     tones()
-    const rects = new Float32Array(MAX * 4), emph = new Float32Array(MAX), rad = new Float32Array(MAX), tone = new Float32Array(MAX), lum = new Float32Array(MAX)
-    items.forEach((it, i) => { rects.set([it.x, it.y, it.w, it.h], i * 4); emph[i] = it.e; rad[i] = it.rad; tone[i] = it.el.dataset.tone === 'light' ? 1 : 0; lum[i] = it.l || 0 })
-    gl.uniform2f(U.u_res, innerWidth, BH)
+
+    const rects = new Float32Array(MAX_SLABS * 4)
+    const emph = new Float32Array(MAX_SLABS)
+    const rad = new Float32Array(MAX_SLABS)
+    const tone = new Float32Array(MAX_SLABS)
+    const lum = new Float32Array(MAX_SLABS)
+    items.forEach((slab, i) => {
+      rects.set([slab.x, slab.y, slab.w, slab.h], i * 4)
+      emph[i] = slab.e
+      rad[i] = slab.rad
+      tone[i] = slab.el.dataset.tone === 'light' ? 1 : 0
+      lum[i] = slab.l || 0
+    })
+
+    gl.uniform2f(U.u_res, innerWidth, barHeight)
     gl.uniform1f(U.u_dpr, dpr)
     gl.uniform1f(U.u_glass, glass)
     gl.uniform1i(U.u_n, items.length)
@@ -141,13 +230,19 @@ void main() {
   function applyGlass(value) {
     glass = Math.max(0, Math.min(1, Number(value)))
     if (Number.isNaN(glass)) glass = 1
-    const useSolid = solid || !gl || glass <= 0.01
+    const useSolid = solid || !gl || glass <= GLASS_MIN
     document.body.classList.toggle('solid', useSolid)
     if (!useSolid) want()
   }
 
-  function want() { if (gl && glass > 0.01 && !raf) raf = requestAnimationFrame(draw) }
-  qat.on('glass:frame', f => { frame = f; want() })
+  function want() {
+    if (gl && glass > GLASS_MIN && !raf) raf = requestAnimationFrame(draw)
+  }
+
+  qat.on('glass:frame', f => {
+    frame = f
+    want()
+  })
   qat.on('glass:intensity', applyGlass)
   for (const ev of ['pointerover', 'pointerout', 'focusin', 'focusout']) addEventListener(ev, collect)
   addEventListener('resize', collect)

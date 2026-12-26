@@ -18,16 +18,36 @@ const LANG_CODES = {
 }
 
 const MAX_TEXT_NODES = 3500
-const MAX_CHUNK_ITEMS = 12
-const MAX_CHUNK_ENCODED_LEN = 1600
 const MAX_SINGLE_ENCODED_LEN = 1100
-const BATCH_CONCURRENCY = 2
+const TRANSLATE_CONCURRENCY = 6
+const REQUEST_TIMEOUT_MS = 10000
+const RATE_LIMIT_RETRY_MS = 450
+const MAX_TRANSLATE_ATTEMPTS = 2
+const MAX_SHORT_LANG_CODE_LEN = 5
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 function langCode(lang) {
-  const normalized = (lang || 'en').trim().toLowerCase()
-  return LANG_CODES[normalized] || (normalized.length <= 5 ? normalized : normalized.slice(0, 2))
+  const normalized = String(lang || 'en').trim().toLowerCase()
+  return LANG_CODES[normalized]
+    || (normalized.length <= MAX_SHORT_LANG_CODE_LEN ? normalized : normalized.slice(0, 2))
+}
+
+function splitAtBoundary(segments, separator) {
+  const out = []
+  let current = ''
+
+  for (const part of segments) {
+    const candidate = current ? current + separator + part : part
+    if (current && encodeURIComponent(candidate).length > MAX_SINGLE_ENCODED_LEN) {
+      out.push(current)
+      current = part
+    } else {
+      current = candidate
+    }
+  }
+  if (current) out.push(current)
+  return out
 }
 
 function splitLongText(text) {
@@ -35,39 +55,16 @@ function splitLongText(text) {
     return [text]
   }
 
-  const pieces = []
-  const sentences = text.split(/(?<=[.!?。\n])\s+/)
-  let current = ''
-
-  for (const part of sentences) {
-    const candidate = current ? current + ' ' + part : part
-    if (current && encodeURIComponent(candidate).length > MAX_SINGLE_ENCODED_LEN) {
-      pieces.push(current)
-      current = part
-    } else {
-      current = candidate
-    }
-  }
-  if (current) pieces.push(current)
-
-  // Fall back to word boundaries if a single sentence has no punctuation breaks
+  const sentences = splitAtBoundary(text.split(/(?<=[.!?。\n])\s+/), ' ')
   const bounded = []
-  for (const piece of pieces) {
+
+  // Fall back to word boundaries when a sentence lacks punctuation breaks
+  for (const piece of sentences) {
     if (encodeURIComponent(piece).length <= MAX_SINGLE_ENCODED_LEN) {
       bounded.push(piece)
-      continue
+    } else {
+      bounded.push(...splitAtBoundary(piece.split(/\s+/), ' '))
     }
-    let line = ''
-    for (const word of piece.split(/\s+/)) {
-      const candidate = line ? line + ' ' + word : word
-      if (line && encodeURIComponent(candidate).length > MAX_SINGLE_ENCODED_LEN) {
-        bounded.push(line)
-        line = word
-      } else {
-        line = candidate
-      }
-    }
-    if (line) bounded.push(line)
   }
 
   return bounded
@@ -75,109 +72,75 @@ function splitLongText(text) {
 
 async function fetchTranslate(text, code) {
   const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(code)}&dt=t&q=${encodeURIComponent(text)}`
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const response = await fetch(url, { signal: AbortSignal.timeout(10000) })
-    if (response.status === 429 && attempt === 0) {
-      await sleep(450)
+  for (let attempt = 0; attempt < MAX_TRANSLATE_ATTEMPTS; attempt++) {
+    const resp = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+    if (resp.status === 429 && attempt === 0) {
+      await sleep(RATE_LIMIT_RETRY_MS)
       continue
     }
-    if (!response.ok) throw new Error(`Translate HTTP ${response.status}`)
-    const data = await response.json()
-    return Array.isArray(data?.[0]) ? data[0].map(segment => segment?.[0] || '').join('') : ''
+    if (!resp.ok) throw new Error(`Translate HTTP ${resp.status}`)
+
+    const payload = await resp.json()
+    return Array.isArray(payload?.[0])
+      ? payload[0].map(segment => segment?.[0] || '').join('')
+      : ''
   }
   return text
 }
 
-async function googleTranslateChunk(texts, code) {
-  if (!texts.length) return []
-  const separator = '\n§§§\n'
-  try {
-    const joined = await fetchTranslate(texts.join(separator), code)
-    const parts = joined.split(/\s*§§§\s*/)
-    if (parts.length === texts.length) return parts
-  } catch {}
+async function mapWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length)
+  let nextIndex = 0
 
-  const fallback = []
-  for (let i = 0; i < texts.length; i += BATCH_CONCURRENCY) {
-    const slice = texts.slice(i, i + BATCH_CONCURRENCY)
-    const translatedSlice = await Promise.all(slice.map(async text => {
-      try {
-        const out = await fetchTranslate(text, code)
-        return out || text
-      } catch {
-        return text
-      }
-    }))
-    fallback.push(...translatedSlice)
+  async function runWorker() {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++
+      results[idx] = await worker(items[idx], idx)
+    }
   }
-  return fallback
+
+  const workerCount = Math.min(limit, items.length)
+  await Promise.all(Array.from({ length: workerCount }, runWorker))
+  return results
 }
 
 async function translateTexts(texts, targetLang) {
   const code = langCode(targetLang)
-
-  // Deduplicate identical strings and split oversized blocks before batching
-  const uniqueMap = new Map()
-  const uniqueTexts = []
-  for (const raw of texts) {
-    if (!uniqueMap.has(raw)) {
-      uniqueMap.set(raw, uniqueTexts.length)
-      uniqueTexts.push(raw)
-    }
-  }
-
+  const rangesByText = new Map()
   const flatPieces = []
-  const pieceRanges = []
-  for (const text of uniqueTexts) {
-    const parts = splitLongText(text)
+
+  for (const raw of texts) {
+    if (rangesByText.has(raw)) continue
+    const parts = splitLongText(raw)
     const start = flatPieces.length
     flatPieces.push(...parts)
-    pieceRanges.push({ start, count: parts.length })
+    rangesByText.set(raw, { start, count: parts.length })
   }
 
-  const chunks = []
-  let currentItems = []
-  let currentEncodedLength = 0
-  let currentStartIndex = 0
-
-  for (let i = 0; i < flatPieces.length; i++) {
-    const encodedLength = encodeURIComponent(flatPieces[i]).length + 18
-    if (currentItems.length && (currentItems.length >= MAX_CHUNK_ITEMS || currentEncodedLength + encodedLength > MAX_CHUNK_ENCODED_LEN)) {
-      chunks.push({ base: currentStartIndex, items: currentItems })
-      currentItems = []
-      currentEncodedLength = 0
-      currentStartIndex = i
-    }
-    currentItems.push(flatPieces[i])
-    currentEncodedLength += encodedLength
-  }
-  if (currentItems.length) {
-    chunks.push({ base: currentStartIndex, items: currentItems })
-  }
-
-  const translatedPieces = new Array(flatPieces.length)
-  for (let i = 0; i < chunks.length; i += BATCH_CONCURRENCY) {
-    const batch = chunks.slice(i, i + BATCH_CONCURRENCY)
-    const results = await Promise.all(batch.map(chunk => googleTranslateChunk(chunk.items, code)))
-    results.forEach((translatedBatch, batchIndex) => {
-      const { base, items } = batch[batchIndex]
-      for (let j = 0; j < items.length; j++) {
-        translatedPieces[base + j] = translatedBatch[j] ?? items[j]
+  const translatedPieces = await mapWithConcurrency(
+    flatPieces,
+    TRANSLATE_CONCURRENCY,
+    async (piece) => {
+      try {
+        return (await fetchTranslate(piece, code)) || piece
+      } catch (err) {
+        console.error('Translation request failed:', err.message)
+        return piece
       }
-    })
-    if (i + BATCH_CONCURRENCY < chunks.length) {
-      await sleep(90)
     }
+  )
+
+  const translatedByText = new Map()
+  for (const [raw, { start, count }] of rangesByText) {
+    translatedByText.set(raw, translatedPieces.slice(start, start + count).join(' '))
   }
 
-  const translatedUnique = pieceRanges.map(({ start, count }) => {
-    return translatedPieces.slice(start, start + count).join(' ')
-  })
-
-  return texts.map(raw => translatedUnique[uniqueMap.get(raw)])
+  return texts.map(raw => translatedByText.get(raw))
 }
 
 async function translatePage(webContents, targetLang = 'es') {
+  if (!webContents) return 0
+
   const texts = await webContents.executeJavaScript(`(() => {
     if (!document.body) return []
     if (window.__qatOrig?.length) return window.__qatOrig.map(entry => entry.text.trim())
@@ -378,6 +341,7 @@ async function translatePage(webContents, targetLang = 'es') {
 }
 
 async function restorePage(webContents) {
+  if (!webContents) return 0
   return webContents.executeJavaScript(`(() => {
     const animState = window.__qatAnim
     if (animState) {
@@ -391,7 +355,9 @@ async function restorePage(webContents) {
     }
     document.getElementById('__qat-sand')?.remove()
     const list = window.__qatOrig || []
-    list.forEach(({ node, text }) => { node.nodeValue = text })
+    list.forEach(({ node, text }) => {
+      node.nodeValue = text
+    })
     delete window.__qatOrig
     return list.length
   })()`)

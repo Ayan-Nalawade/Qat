@@ -1,7 +1,13 @@
 window.QatPalette = function initPalette({ el, getState, openPop, fit, mk }) {
+  const MAX_TAB_MATCHES = 6
+  const MAX_CMD_MATCHES = 8
+  const MAX_WEB_MATCHES = 6
+  const MAX_TOTAL_RESULTS = 14
+  const EDGE_MARGIN_PX = 8
+
   let input
-  let listElement
-  let items = []
+  let listEl
+  let entries = []
   let selectedIndex = 0
   let requestSeq = 0
 
@@ -42,51 +48,53 @@ window.QatPalette = function initPalette({ el, getState, openPop, fit, mk }) {
 
     input = mk('input', 'pop-in')
     input.placeholder = 'Search tabs, history, bookmarks, or commands...'
-    listElement = mk('div', 'pal-list')
-    el.append(input, listElement)
+    listEl = mk('div', 'pal-list')
+    el.append(input, listEl)
 
     input.oninput = () => query(input.value)
     input.onkeydown = event => {
-      if (event.key === 'ArrowDown' && items.length) {
+      if (event.key === 'ArrowDown' && entries.length) {
         event.preventDefault()
-        selectedIndex = (selectedIndex + 1) % items.length
+        selectedIndex = (selectedIndex + 1) % entries.length
         paint()
-      } else if (event.key === 'ArrowUp' && items.length) {
+        return
+      }
+      if (event.key === 'ArrowUp' && entries.length) {
         event.preventDefault()
-        selectedIndex = (selectedIndex - 1 + items.length) % items.length
+        selectedIndex = (selectedIndex - 1 + entries.length) % entries.length
         paint()
-      } else if (event.key === 'Enter' && items[selectedIndex]) {
+        return
+      }
+      if (event.key === 'Enter' && entries[selectedIndex]) {
         event.preventDefault()
-        run(items[selectedIndex])
-      } else if (event.key === 'Escape') {
+        run(entries[selectedIndex])
+        return
+      }
+      if (event.key === 'Escape') {
         event.preventDefault()
         openPop(null)
       }
     }
   }
 
-  function run(item) {
+  function run(entry) {
     openPop(null)
-    item.run()
+    entry.run()
   }
 
   function paint() {
-    listElement.innerHTML = ''
-    items.forEach((item, index) => {
-      const row = mk('div', 'pal-item' + (index === selectedIndex ? ' hi' : ''))
-      row.append(mk('span', 'pal-k', item.badge), mk('span', 'pal-t', item.title))
-      if (item.sub) {
-        row.append(mk('small', 'pal-s', item.sub))
-      }
+    listEl.innerHTML = ''
+    entries.forEach((entry, i) => {
+      const row = mk('div', 'pal-item' + (i === selectedIndex ? ' hi' : ''))
+      row.append(mk('span', 'pal-k', entry.badge), mk('span', 'pal-t', entry.title))
+      if (entry.sub) row.append(mk('small', 'pal-s', entry.sub))
       row.onmousedown = event => {
         event.preventDefault()
-        run(item)
+        run(entry)
       }
-      listElement.append(row)
+      listEl.append(row)
     })
-    if (!items.length) {
-      listElement.append(mk('div', 'pop-sub', 'No matches'))
-    }
+    if (!entries.length) listEl.append(mk('div', 'pop-sub', 'No matches'))
     fit()
   }
 
@@ -97,7 +105,7 @@ window.QatPalette = function initPalette({ el, getState, openPop, fit, mk }) {
 
     const tabMatches = (state.tabs || [])
       .filter(tab => !searchText || `${tab.title} ${tab.url}`.toLowerCase().includes(searchText))
-      .slice(0, 6)
+      .slice(0, MAX_TAB_MATCHES)
       .map(tab => ({
         badge: 'Tab',
         title: tab.title || tab.url,
@@ -107,7 +115,7 @@ window.QatPalette = function initPalette({ el, getState, openPop, fit, mk }) {
 
     const commandMatches = COMMANDS
       .filter(([name]) => !searchText || name.toLowerCase().includes(searchText))
-      .slice(0, 8)
+      .slice(0, MAX_CMD_MATCHES)
       .map(([name, shortcut, handler]) => ({
         badge: 'Cmd',
         title: name,
@@ -115,17 +123,17 @@ window.QatPalette = function initPalette({ el, getState, openPop, fit, mk }) {
         run: handler,
       }))
 
-    items = [...tabMatches, ...commandMatches]
+    entries = [...tabMatches, ...commandMatches]
     selectedIndex = 0
     paint()
 
     if (!searchText) return
-    const matchResult = await qat.match(searchText).catch(() => null)
-    if (currentSeq !== requestSeq || !matchResult?.items) return
+    const match = await qat.match(searchText).catch(() => null)
+    if (currentSeq !== requestSeq || !match?.items) return
 
-    const webMatches = matchResult.items
+    const webMatches = match.items
       .filter(entry => entry.url && entry.kind !== 'tab')
-      .slice(0, 6)
+      .slice(0, MAX_WEB_MATCHES)
       .map(entry => ({
         badge: entry.star ? 'BM' : 'Hist',
         title: entry.title || entry.url,
@@ -133,17 +141,20 @@ window.QatPalette = function initPalette({ el, getState, openPop, fit, mk }) {
         run: () => qat.go(entry.url),
       }))
 
-    items = [...tabMatches, ...commandMatches, ...webMatches].slice(0, 14)
-    selectedIndex = Math.min(selectedIndex, Math.max(0, items.length - 1))
+    entries = [...tabMatches, ...commandMatches, ...webMatches].slice(0, MAX_TOTAL_RESULTS)
+    selectedIndex = Math.min(selectedIndex, Math.max(0, entries.length - 1))
     paint()
   }
 
   function open() {
     ensure()
-    if (!el.hidden) return openPop(null)
+    if (!el.hidden) {
+      openPop(null)
+      return
+    }
     input.value = ''
     openPop(el, document.querySelector('#omni'), true)
-    el.style.left = Math.max(8, Math.round((innerWidth - el.offsetWidth) / 2)) + 'px'
+    el.style.left = Math.max(EDGE_MARGIN_PX, Math.round((innerWidth - el.offsetWidth) / 2)) + 'px'
     query('')
     input.focus()
   }

@@ -1,92 +1,151 @@
-const { app, shell } = require('electron');
-const fs = require('fs');
-const path = require('path');
-const put = require('./put');
-const pe = require('./pe-scanner');
+const { app, shell } = require('electron')
+const fs = require('fs')
+const path = require('path')
+const put = require('./put')
+const pe = require('./pe-scanner')
 
-const file = () => path.join(app.getPath('userData'), 'downloads.json');
-const active = new Map();
-let items;
-let nextId = 1;
+const file = () => path.join(app.getPath('userData'), 'downloads.json')
+const active = new Map()
+let items = null
+let nextId = 1
 
-const load = () => {
-  if (items) return items;
+function load() {
+  if (items) return items
+
+  let raw
   try {
-    items = JSON.parse(fs.readFileSync(file(), 'utf8'));
-    for (const r of items) {
-      if (r.id >= nextId) nextId = r.id + 1;
-      if (r.scan?.level === 'scanning') delete r.scan;
+    raw = fs.readFileSync(file(), 'utf8')
+  } catch (err) {
+    // Missing store file is expected on first boot
+    if (err.code !== 'ENOENT') {
+      console.error('Failed to read downloads file:', err.message)
     }
-  } catch {
-    items = [];
+    items = []
+    return items
   }
-  return items;
-};
 
-const save = () => put(file(), JSON.stringify(load().filter((r) => !r.incog && r.state !== 'progressing' && r.state !== 'paused')));
+  try {
+    const parsed = JSON.parse(raw)
+    items = Array.isArray(parsed) ? parsed : []
+    for (const rec of items) {
+      if (rec.id >= nextId) nextId = rec.id + 1
+      if (rec.scan?.level === 'scanning') delete rec.scan
+    }
+  } catch (err) {
+    console.error('Failed to parse downloads file:', err.message)
+    items = []
+  }
 
-const attach = (ses, incog, onUpdate) => {
-  ses.on('will-download', (_, item) => {
-    const id = nextId++;
+  return items
+}
+
+function save() {
+  const persisted = load().filter(
+    r => !r.incog && r.state !== 'progressing' && r.state !== 'paused'
+  )
+  put(file(), JSON.stringify(persisted))
+}
+
+function syncProgress(rec, dlItem) {
+  rec.savePath = dlItem.getSavePath()
+  rec.receivedBytes = dlItem.getReceivedBytes()
+  rec.totalBytes = dlItem.getTotalBytes()
+}
+
+function attach(ses, incog, onUpdate) {
+  if (!ses || typeof onUpdate !== 'function') return
+
+  ses.on('will-download', (_, dlItem) => {
+    const id = nextId++
     const rec = {
       id,
-      filename: item.getFilename(),
-      url: item.getURL(),
-      savePath: item.getSavePath(),
-      totalBytes: item.getTotalBytes(),
+      filename: dlItem.getFilename(),
+      url: dlItem.getURL(),
+      savePath: dlItem.getSavePath(),
+      totalBytes: dlItem.getTotalBytes(),
       receivedBytes: 0,
       state: 'progressing',
-      incog: !!incog,
-      startTime: Date.now()
-    };
-    load().unshift(rec);
-    active.set(id, item);
-    item.on('updated', (_, state) => {
-      rec.savePath = item.getSavePath();
-      rec.receivedBytes = item.getReceivedBytes();
-      rec.totalBytes = item.getTotalBytes();
-      rec.state = item.isPaused() ? 'paused' : state;
-      onUpdate();
-    });
-    item.on('done', (_, state) => {
-      rec.savePath = item.getSavePath();
-      rec.receivedBytes = item.getReceivedBytes();
-      rec.totalBytes = item.getTotalBytes();
-      rec.state = state;
-      if (state !== 'interrupted' || !item.canResume()) active.delete(id);
-      if (state === 'completed') {
-        rec.scan = { level: 'scanning', reason: 'Scanning file...' };
-        onUpdate();
-        pe.scanFile(rec.savePath).then((res) => {
-          if (res) rec.scan = res;
-          else delete rec.scan;
-          if (!incog) save();
-          onUpdate();
-        }).catch(() => {
-          rec.scan = { level: 'unknown', reason: 'Scan failed' };
-          if (!incog) save();
-          onUpdate();
-        });
-      } else {
-        if (!incog) save();
-        onUpdate();
+      incog: Boolean(incog),
+      startTime: Date.now(),
+    }
+    load().unshift(rec)
+    active.set(id, dlItem)
+
+    dlItem.on('updated', (_, state) => {
+      syncProgress(rec, dlItem)
+      rec.state = dlItem.isPaused() ? 'paused' : state
+      onUpdate()
+    })
+
+    dlItem.on('done', (_, state) => {
+      syncProgress(rec, dlItem)
+      rec.state = state
+      if (state !== 'interrupted' || !dlItem.canResume()) {
+        active.delete(id)
       }
-    });
-    onUpdate();
-  });
-};
 
-const list = (incog = false) => load().filter(r => incog ? true : !r.incog);
-const pause = (id) => { const it = active.get(id); if (!it) return; it.pause(); const r = load().find(x => x.id === id); if (r) r.state = 'paused'; };
-const resume = (id) => { const it = active.get(id); if (!it?.canResume()) return; it.resume(); const r = load().find(x => x.id === id); if (r) r.state = 'progressing'; };
-const cancel = (id) => active.get(id)?.cancel();
-const open = (id) => {
-  const r = load().find((x) => x.id === id);
-  if (!r || r.state !== 'completed') return;
-  if (r.scan?.level === 'dangerous' || r.scan?.level === 'scanning') return { blocked: true, reason: r.scan.reason };
-  if (r.savePath) shell.openPath(r.savePath);
-};
-const show = (id) => { const r = load().find((x) => x.id === id); if (r?.savePath) shell.showItemInFolder(r.savePath); };
-const clear = () => { items = load().filter((r) => r.state === 'progressing' || r.state === 'paused'); save(); };
+      if (state !== 'completed') {
+        if (!incog) save()
+        onUpdate()
+        return
+      }
 
-module.exports = { attach, list, pause, resume, cancel, open, show, clear };
+      rec.scan = { level: 'scanning', reason: 'Scanning file...' }
+      onUpdate()
+      pe.scanFile(rec.savePath).then((verdict) => {
+        if (verdict) rec.scan = verdict
+        else delete rec.scan
+        if (!incog) save()
+        onUpdate()
+      }).catch((err) => {
+        console.error('Download scan failed:', err.message)
+        rec.scan = { level: 'unknown', reason: 'Scan failed' }
+        if (!incog) save()
+        onUpdate()
+      })
+    })
+
+    onUpdate()
+  })
+}
+
+const list = (incog = false) => load().filter(r => (incog ? true : !r.incog))
+
+function pause(id) {
+  const dlItem = active.get(id)
+  if (!dlItem) return
+  dlItem.pause()
+  const rec = load().find(r => r.id === id)
+  if (rec) rec.state = 'paused'
+}
+
+function resume(id) {
+  const dlItem = active.get(id)
+  if (!dlItem?.canResume()) return
+  dlItem.resume()
+  const rec = load().find(r => r.id === id)
+  if (rec) rec.state = 'progressing'
+}
+
+const cancel = id => active.get(id)?.cancel()
+
+function open(id) {
+  const rec = load().find(r => r.id === id)
+  if (!rec || rec.state !== 'completed') return
+  if (rec.scan?.level === 'dangerous' || rec.scan?.level === 'scanning') {
+    return { blocked: true, reason: rec.scan.reason }
+  }
+  if (rec.savePath) shell.openPath(rec.savePath)
+}
+
+function show(id) {
+  const rec = load().find(r => r.id === id)
+  if (rec?.savePath) shell.showItemInFolder(rec.savePath)
+}
+
+function clear() {
+  items = load().filter(r => r.state === 'progressing' || r.state === 'paused')
+  save()
+}
+
+module.exports = { attach, list, pause, resume, cancel, open, show, clear }

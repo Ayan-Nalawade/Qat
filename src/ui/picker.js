@@ -1,52 +1,70 @@
 function qatPicker(box, { load, current, onPick, onClose, lead, action }) {
   box.classList.add('pk')
   box.innerHTML = '<div class="pk-row"><input class="ctl pk-q" placeholder="Search models" spellcheck="false" autocomplete="off"></div><div class="pk-list"><div class="pk-msg">Loading...</div></div><div class="pk-count"></div>'
-  const q = box.querySelector('.pk-q'), list = box.querySelector('.pk-list'), count = box.querySelector('.pk-count')
-  let ids = [], shown = [], hi = 0
-  if (lead) q.before(lead)
-  q.focus()
-  const go = (i, block = 'nearest') => {
-    list.children[hi]?.classList.remove('hi')
-    hi = Math.max(0, Math.min(shown.length - 1, i))
-    const el = list.children[hi]
-    el?.classList.add('hi')
-    el?.scrollIntoView({ block })
+  const queryInput = box.querySelector('.pk-q')
+  const listEl = box.querySelector('.pk-list')
+  const countEl = box.querySelector('.pk-count')
+  let modelIds = []
+  let visibleIds = []
+  let selectedIdx = 0
+
+  if (lead) queryInput.before(lead)
+  queryInput.focus()
+
+  const moveHighlight = (idx, block = 'nearest') => {
+    listEl.children[selectedIdx]?.classList.remove('hi')
+    selectedIdx = Math.max(0, Math.min(visibleIds.length - 1, idx))
+    const row = listEl.children[selectedIdx]
+    row?.classList.add('hi')
+    row?.scrollIntoView({ block })
   }
-  const paint = first => {
-    const t = q.value.trim().toLowerCase()
-    shown = ids.filter(i => i.toLowerCase().includes(t))
-    list.innerHTML = ''
-    for (const id of shown) {
-      const d = document.createElement('div')
-      d.className = 'pk-item' + (id === current ? ' cur' : '')
-      d.textContent = d.title = id
-      d.onclick = () => onPick(id)
-      list.append(d)
+
+  const paint = isFirst => {
+    const q = queryInput.value.trim().toLowerCase()
+    visibleIds = modelIds.filter(id => id.toLowerCase().includes(q))
+    listEl.innerHTML = ''
+    for (const id of visibleIds) {
+      const row = document.createElement('div')
+      row.className = 'pk-item' + (id === current ? ' cur' : '')
+      row.textContent = row.title = id
+      row.onclick = () => onPick(id)
+      listEl.append(row)
     }
-    count.textContent = shown.length + ' models'
-    go(first ? shown.indexOf(current) : 0, first ? 'center' : 'nearest')
+    countEl.textContent = visibleIds.length + ' models'
+    moveHighlight(isFirst ? visibleIds.indexOf(current) : 0, isFirst ? 'center' : 'nearest')
   }
-  load().then(r => { ids = r; paint(true) }, e => {
-    list.innerHTML = ''
-    const d = document.createElement('div')
-    d.className = 'pk-msg bad'
-    d.textContent = e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
-    list.append(d)
-    if (action) {
-      const b = document.createElement('button')
-      b.className = 'pill'
-      b.textContent = action.label
-      b.onclick = action.run
-      list.append(b)
+
+  load().then(
+    models => {
+      modelIds = models
+      paint(true)
+    },
+    err => {
+      listEl.innerHTML = ''
+      const msgEl = document.createElement('div')
+      msgEl.className = 'pk-msg bad'
+      msgEl.textContent = err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+      listEl.append(msgEl)
+      if (!action) return
+      const btn = document.createElement('button')
+      btn.className = 'pill'
+      btn.textContent = action.label
+      btn.onclick = action.run
+      listEl.append(btn)
     }
-  })
-  q.oninput = () => paint()
+  )
+
+  queryInput.oninput = () => paint(false)
   box.onkeydown = e => {
-    if (e.key === 'Escape') onClose()
-    else if (e.target !== q) return
-    else if (e.key === 'ArrowDown') go(hi + 1)
-    else if (e.key === 'ArrowUp') go(hi - 1)
-    else if (e.key === 'Enter' && shown[hi]) onPick(shown[hi])
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      onClose()
+      return
+    }
+    if (e.target !== queryInput) return
+    if (e.key === 'ArrowDown') moveHighlight(selectedIdx + 1)
+    else if (e.key === 'ArrowUp') moveHighlight(selectedIdx - 1)
+    else if (e.key === 'Enter' && visibleIds[selectedIdx]) onPick(visibleIds[selectedIdx])
     else return
     e.preventDefault()
   }
